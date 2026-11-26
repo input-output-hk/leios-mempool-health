@@ -1,0 +1,53 @@
+[project]
+name = "local-mempool-health"
+version = "0.1.0"
+description = "Observer-relative comparison of Leios RB/EB contents with one relay's local mempool."
+requires-python = ">=3.13"
+dependencies = ["cbor2", "matplotlib", "numpy"]
+
+[project.optional-dependencies]
+test = ["pytest", "hypothesis"]
+
+[build-system]
+# Nix builds the package with buildPythonPackage; setuptools comes from nixpkgs there.
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "tests"]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+    "parity: compares against the vendored B-0054 implementation (skipped when vendor-review/ is absent)",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+extend-exclude = ["vendor-review"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]  # The figure labels deliberately use typographic characters.
+
+[tool.ruff.lint.per-file-ignores]
+# Kept as close as possible to the accepted B-0054 renderer; style-only rules are waived.
+"src/local_mempool_health/figure.py" = ["B905", "E501"]
+
+[tool.mypy]
+python_version = "3.13"
+mypy_path = "src"
+packages = ["local_mempool_health"]
+strict = true
+
+[[tool.mypy.overrides]]
+module = ["cbor2.*", "matplotlib.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# The verbatim renderer is type-checked only at its public dataclass boundary for now.
+module = ["local_mempool_health.figure"]
+ignore_errors = true

@@ -1,0 +1,16 @@
+# Host-generated environment snapshot (gen-dev-env.sh)
+dev-env.sh
+# Nix build outputs
+result
+result-*
+# Python
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.venv/
+# Imported source snapshots for review, local data, and outputs
+vendor-review/
+data/
+out/
