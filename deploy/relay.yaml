@@ -5,7 +5,7 @@
 # traces over a socket in the pod's shared /ipc volume, and the tracer writes
 # them as machine-format files to LOG_DIR on the host. db-sync follows the
 # node through the node socket in the same volume and writes to PostgreSQL
-# over the pod's loopback; nothing is published to the host.
+# over the pod's loopback. Only the node's port 3001 is published.
 #
 # The pod's names start with lmh-relay, never the repository's name: a
 # development container is often named after the repository, and
@@ -43,7 +43,9 @@
 # LOG_DIR are kept, and the tracer never deletes them (rotation at 100 MB, no
 # age or count limit in practice): watch the disk.
 #
-# Not published: the node's port 3001. As a relay it only dials out.
+# Published: the node's port 3001 (hostPort 3001), so peers can connect in and
+# send transactions. Expect 12 hours or more of uptime before connectivity is
+# reasonable; mempool evidence from earlier is not representative.
 
 apiVersion: v1
 kind: Pod
@@ -56,6 +58,14 @@ spec:
   containers:
     - name: node
       image: localhost/lmh-relay-node:latest
+      # Published so peers can connect in: tx-submission only delivers
+      # transactions to a node over connections its peers initiate (or adopt),
+      # and with only outbound connections the relay's mempool saw no network
+      # transactions (2026-12-07). Forward this port on the host's firewall/NAT.
+      ports:
+        - containerPort: 3001
+          hostPort: 3001
+          protocol: TCP
       lifecycle:
         stopSignal: SIGINT
       securityContext:
