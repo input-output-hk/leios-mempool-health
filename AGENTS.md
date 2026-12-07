@@ -15,7 +15,7 @@ packing of its local mempool. The deployment entry point will be a **Podman kube
 PostgreSQL, log processing, rendering, and a simple local server.
 
 Brian's decisions on the initial review are in [docs/decisions.md](docs/decisions.md). In short:
-the repository is `local-mempool-health`, with no remote yet; the node baseline is `rc-2026w47`;
+the repository is `local-mempool-health`, with no remote yet; the node baseline is `rc-2026w49a` (switched from w47 to w49 on 2026-12-04, then to w49a, the same chain, on 2026-12-07);
 application state lives in a PostgreSQL schema of the pod's instance; the live EC2 service is left alone.
 
 The full handoff is [local-mempool-workflow-refactor-prompt.md](local-mempool-workflow-refactor-prompt.md).

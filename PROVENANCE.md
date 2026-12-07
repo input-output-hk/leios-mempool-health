@@ -13,6 +13,19 @@ All checkouts were clean when created.
 | `workers/worktrees/B-0054` (hourly workflow baseline) | input-output-hk/arc-leios-ha | `origin/codex/hourly-utilization-s3` (detached) | `3e9e7742c14aa544de2178bb0a5feb96d48fa2bd` | 2026-11-22 |
 | `workers/worktrees/B-0055` (node integration; draft PR 87, depends on PR 82) | input-output-hk/arc-leios-ha | `origin/codex/mev-node-transaction-logging` (detached) | `f8de6f69fa70dcc669b6ec1fe6c6cbeab9ba8fd6` | 2026-11-21 |
 
+Added on 2026-11-26 and 2026-12-04, as shallow single-commit clones directly under `vendor-review/`, to port and check the logging patches:
+
+| Path (under `vendor-review/`) | Repository | Commit | Commit date | State |
+|---|---|---|---|---|
+| `cardano-node-w47` | github.com/IntersectMBO/cardano-node | `b9c1dbea7dd2affa4fe06403720c09ffcdcc2c13` (also fetched: w46 `76dc8086`) | 2026-11-20 | **dirty**: `node/apply.sh` applied |
+| `ouroboros-consensus-w47` | github.com/IntersectMBO/ouroboros-consensus | `d91b355756945df073f0acce83e24c021e7b0d88` (also fetched: w46 `e6511527`) | 2026-11-20 | clean |
+| `cardano-node-w49` | github.com/IntersectMBO/cardano-node | `2d43d1c55d653dcdea665f638d24bc5a5349391a` (also fetched: w46 `76dc8086`) | 2026-12-04 | **dirty**: the w49 port, on local branch `w49-logging` |
+| `cardano-node-w49-verify` (worktree of the above) | same | `2d43d1c5` | 2026-12-04 | **dirty**: `node/apply.sh` applied (w49 pins) |
+| `cardano-node-w49a-verify` (worktree of the above, added 2026-12-07) | same | `e03416909feecf583004640c7b914b40f780f95c` (fetched at depth 1) | 2026-12-04 | **dirty**: `node/apply.sh` applied (w49a pins) |
+| `ouroboros-consensus-w49` | github.com/IntersectMBO/ouroboros-consensus | `d6856cd1ef9bf303cd73798f5aff6032f555c5d6` (w49; w49a's `9a86feeb` adds one commit to `Shelley/Ledger/Query.hs`) | 2026-12-04 | clean |
+| `ouroboros-network-w49` | github.com/IntersectMBO/ouroboros-network | `7732e7ec55aebe14248b4958fd58050a7d723d71` | 2026-12-03 | clean |
+| `cardano-ledger-w49` (blobless clone, added 2026-12-07) | github.com/IntersectMBO/cardano-ledger | `7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f` | 2026-12-04 | clean |
+
 ## Node, db-sync and network pins (2026-11-25 review; from code, not yet built)
 
 | Component | Pin | Source |
@@ -23,17 +36,24 @@ All checkouts were clean when created.
 | Network | Musashi, magic 164, system start 2026-10-18T00:00:00Z; genesis SHA-256 values are in `hourly-utilization/config.example.json` | respin README |
 | Python runtime of the live analyzer | nixpkgs `f5c082a4` (tarball fetched without a hash), CPython 3.13.15 | `hourly-utilization/package.nix`, `deployment/qualified-units.json` |
 
-## Deployment baseline (decision 3, 2026-11-25)
+## Deployment baseline (decision 3; switched to w49 on 2026-12-04, to w49a on 2026-12-07)
 
-`rc-2026w48` did not exist on 2026-11-25. The baseline is **`rc-2026w47`**.
+Brian switched the baseline to **`rc-2026w49`** on 2026-12-04. It requires a respin of `musashi` and a sync from genesis. On 2026-12-07, at Brian's request, it was checked against the Cardano Operations Book's Musashi page (`book.play.dev.cardano.org`, "Advanced Configuration: Musashi Testnet"). The page names `rc-2026w49` as the latest version and its configs as "compatible with … rc-2026w49". GitHub, however, also has the later **`rc-2026w49a`** (2026-12-05), and the baseline is now that. Its release note says: "No state wipe and no respin: chain, database and wire formats are unchanged from w49". It differs from w49 by one commit each in cardano-node (`cabal.project` only) and consensus (`Shelley/Ledger/Query.hs` only: GetStakePoolState and GetLeiosCommittee on every node-to-client version). The logging patches apply unchanged.
 
 | Component | Pin | Source |
 |---|---|---|
-| Release | `input-output-hk/ouroboros-leios` tag `rc-2026w47`, commit `f2887265e937ec5f128589894a43e43157be7b8e`, 2026-11-20 ("hotfix to mitigate vote storms… no resync, no respin") | GitHub tag and release |
-| cardano-node | `IntersectMBO/cardano-node` `b9c1dbea7dd2affa4fe06403720c09ffcdcc2c13` (branch `leios-prototype`) | `flake.lock` at the tag, input `cardano-node-leios` |
-| ouroboros-consensus | `cbd100331abaf65d20e9362c75039db0ff50c080` (`leios-prototype`) | same `flake.lock` |
-| Release binaries | `cardano-node-leios-{x86_64,aarch64}-linux.tar.gz` with `.sha256` files | release assets, not downloaded |
-| Trace-formatter patches for w47 | **not yet ported** (w42 fork `910d13d9`; B-0055 port to w46 not built) | — |
-| db-sync for w47 | **not yet identified** | — |
+| Release | `input-output-hk/ouroboros-leios` tag `rc-2026w49a` (tag object `37caccc0`), commit `4ee73a9df23258279994142985e8c987e0dbc9a6`, published 2026-12-05. It is w49 (`f29ddfb0`, tag object `8bf47d16`, 2026-12-04) plus a `flake.lock` bump | GitHub tag and release |
+| cardano-node | `IntersectMBO/cardano-node` `e03416909feecf583004640c7b914b40f780f95c` (branch `leios-main`; w49 was `2d43d1c5`, its parent) | `flake.lock` at the tag, input `cardano-node-leios` |
+| ouroboros-consensus linked into the node | `9a86feebb6e95625f5f0acf8d60a82a989ead3a4` (w49: `d6856cd1`, its parent) | `cabal.project` at `e0341690` |
+| ouroboros-network | `7732e7ec55aebe14248b4958fd58050a7d723d71` (unchanged) | `cabal.project` at `e0341690` |
+| cardano-ledger | `7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f` (unchanged) | `cabal.project` at `e0341690` |
+| cardano-api | `63236d3e345bd366aa4653e5eb843e9414f9844c` (w49: `5b629318`; differs only in `cabal.project`) | `cabal.project` at `e0341690` |
+| cardano-cli | `d024db5cfb142d60a4a6229a3c1a15c2f5319339` (w49: `c4e6e3c0`) | `cabal.project` at `e0341690` |
+| Release binaries | `cardano-node-leios-{x86_64,aarch64}-linux.tar.gz`, `aarch64-darwin`, each with a `.sha256` file | release assets, not downloaded |
+| Network configuration | `https://book.play.dev.cardano.org/environments-pre/leios/` (node, tracer, db-sync, submit-api configs, topology, peer snapshot, geneses). Read on 2026-12-07: `ConsensusMode: PraosMode`, `LeiosFetch.Remote` at `Notice` | Operations Book; also `testnet/pin-config.sh` in ouroboros-leios |
+| Trace-formatter patches | Ported to w49 from B-0055 node patches 0002–0004 (arc-leios-ha `f8de6f69`), in [`node/patches/`](node/patches/). They apply to `e0341690` (and `2d43d1c5`) but are **not compiled or runtime-qualified** | [node/README.md](node/README.md) |
+| db-sync for w49 | **not yet identified**. The release flake pins none, and the book gives a db-sync config but no version | — |
+
+Superseded baseline `rc-2026w47` (2026-11-25 to 2026-12-04): ouroboros-leios `f2887265`, cardano-node `b9c1dbea` (`leios-prototype`), consensus `d91b3557`, network `2f1c154f`. B-0055's patches applied unchanged to it.
 
 Still to record: the image digests and live runtime versions on EC2-0. These were not inspected; doing so needs host access.

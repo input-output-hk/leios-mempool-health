@@ -1,0 +1,360 @@
+diff --git a/cardano-node/src/Cardano/Node/Tracing/Configured.hs b/cardano-node/src/Cardano/Node/Tracing/Configured.hs
+new file mode 100644
+index 0000000..9997316
+--- /dev/null
++++ b/cardano-node/src/Cardano/Node/Tracing/Configured.hs
+@@ -0,0 +1,35 @@
++{-# LANGUAGE ScopedTypeVariables #-}
++
++-- | A node-local formatting adapter, leaving the dispatcher's public class and
++-- forwarding protocol unchanged. Filtering and metrics retain the original
++-- event's metadata; only representation is replaced.
++module Cardano.Node.Tracing.Configured
++  ( ConfiguredTrace (..)
++  ) where
++
++import           Cardano.Logging hiding (detail)
++import           Data.Aeson (Object)
++
++data ConfiguredTrace a = ConfiguredTrace
++  { useMachineForHuman :: Bool
++  , machineFormat :: DetailLevel -> a -> Object
++  , originalEvent :: a
++  }
++
++instance LogFormatting a => LogFormatting (ConfiguredTrace a) where
++  forMachine detail (ConfiguredTrace _ format event) = format detail event
++  -- Empty text requests the dispatcher's machine-object fallback. In particular
++  -- do not call an old human renderer that may still print transaction bodies.
++  forHuman (ConfiguredTrace compact _ event)
++    | compact = mempty
++    | otherwise = forHuman event
++  asMetrics = asMetrics . originalEvent
++
++instance MetaTrace a => MetaTrace (ConfiguredTrace a) where
++  namespaceFor = nsCast . namespaceFor . originalEvent
++  severityFor ns event = severityFor (nsCast ns :: Namespace a) (originalEvent <$> event)
++  privacyFor ns event = privacyFor (nsCast ns :: Namespace a) (originalEvent <$> event)
++  detailsFor ns event = detailsFor (nsCast ns :: Namespace a) (originalEvent <$> event)
++  documentFor ns = documentFor (nsCast ns :: Namespace a)
++  metricsDocFor ns = metricsDocFor (nsCast ns :: Namespace a)
++  allNamespaces = map nsCast (allNamespaces :: [Namespace a])
+diff --git a/cardano-node/src/Cardano/Node/Tracing/TransactionLogging.hs b/cardano-node/src/Cardano/Node/Tracing/TransactionLogging.hs
+new file mode 100644
+index 0000000..bc65181
+--- /dev/null
++++ b/cardano-node/src/Cardano/Node/Tracing/TransactionLogging.hs
+@@ -0,0 +1,179 @@
++{-# LANGUAGE OverloadedStrings #-}
++
++-- | Opt-in transaction payload policy. This module deliberately has no ledger
++-- or dispatcher dependency: configuration and the lazy payload boundary can be
++-- tested without constructing a node.
++module Cardano.Node.Tracing.TransactionLogging
++  ( TransactionLogOptions (..)
++  , defaultTransactionLogOptions
++  , parseTransactionLogOptions
++  , transactionObject
++  , fullTxIdsField
++  , transactionPayloadField
++  , LeiosReferenceLogOptions (..)
++  , defaultLeiosReferenceLogOptions
++  , parseLeiosReferenceLogOptions
++  , TransactionIdentityLogOptions (..)
++  , defaultTransactionIdentityLogOptions
++  , parseTransactionIdentityLogOptions
++  , transactionIdentityField
++  , leiosReferenceMetadata
++  ) where
++
++import           Control.Monad (unless)
++import           Data.Aeson (FromJSON (..), Object, ToJSON (..), Value (..), object,
++                   withObject, (.=))
++import qualified Data.Aeson.Key as Key
++import qualified Data.Aeson.KeyMap as KeyMap
++import           Data.Aeson.Types (Parser)
++import           Data.List ((\\))
++import           Data.Text (Text)
++import qualified Data.Text as Text
++
++data TransactionLogOptions = TransactionLogOptions
++  { fullTxIds :: Bool
++  , suppressTxBodies :: Bool
++  } deriving (Eq, Show)
++
++-- | Existing configurations must retain their existing output.
++defaultTransactionLogOptions :: TransactionLogOptions
++defaultTransactionLogOptions = TransactionLogOptions False False
++
++instance FromJSON TransactionLogOptions where
++  parseJSON = withObject "TraceOptionTransactions" $ \o -> do
++    let unknown = KeyMap.keys o \\ ["fullTxIds", "suppressTxBodies"]
++    unless (null unknown) $
++      fail $ "Unknown TraceOptionTransactions fields: " <> show unknown
++    TransactionLogOptions <$> option o "fullTxIds" <*> option o "suppressTxBodies"
++    where
++      -- Explicit nulls and misspelled fields are errors, not silent opt-outs.
++      option o key = maybe (pure False) parseJSON (KeyMap.lookup key o)
++
++instance ToJSON TransactionLogOptions where
++  toJSON opts = object
++    [ "fullTxIds" .= fullTxIds opts
++    , "suppressTxBodies" .= suppressTxBodies opts
++    ]
++
++-- | Read the optional top-level field from the node configuration. Other node
++-- settings are intentionally left to their existing parsers.
++parseTransactionLogOptions :: Value -> Parser TransactionLogOptions
++parseTransactionLogOptions = withObject "node configuration" $ \o ->
++  maybe (pure defaultTransactionLogOptions) parseJSON
++    (KeyMap.lookup "TraceOptionTransactions" o)
++
++-- | Separate policy preserves the existing two-field transaction API. Hashing
++-- serialized replies has a cost, so references are explicitly opt-in.
++newtype LeiosReferenceLogOptions = LeiosReferenceLogOptions
++  { includeTxReferences :: Bool
++  } deriving (Eq, Show)
++
++defaultLeiosReferenceLogOptions :: LeiosReferenceLogOptions
++defaultLeiosReferenceLogOptions = LeiosReferenceLogOptions False
++
++instance FromJSON LeiosReferenceLogOptions where
++  parseJSON = withObject "TraceOptionLeios" $ \o -> do
++    let unknown = KeyMap.keys o \\ ["includeTxReferences"]
++    unless (null unknown) $
++      fail $ "Unknown TraceOptionLeios fields: " <> show unknown
++    LeiosReferenceLogOptions <$> maybe (pure False) parseJSON
++      (KeyMap.lookup "includeTxReferences" o)
++
++instance ToJSON LeiosReferenceLogOptions where
++  toJSON opts = object ["includeTxReferences" .= includeTxReferences opts]
++
++parseLeiosReferenceLogOptions :: Value -> Parser LeiosReferenceLogOptions
++parseLeiosReferenceLogOptions = withObject "node configuration" $ \o ->
++  maybe (pure defaultLeiosReferenceLogOptions) parseJSON
++    (KeyMap.lookup "TraceOptionLeios" o)
++
++-- | Independent policy: existing constructors and their defaults stay intact.
++-- Initially applies only to decoded transactions in mempool traces.
++newtype TransactionIdentityLogOptions = TransactionIdentityLogOptions
++  { includeMempoolIdentityPairs :: Bool
++  } deriving (Eq, Show)
++
++defaultTransactionIdentityLogOptions :: TransactionIdentityLogOptions
++defaultTransactionIdentityLogOptions = TransactionIdentityLogOptions False
++
++instance FromJSON TransactionIdentityLogOptions where
++  parseJSON = withObject "TraceOptionTransactionIdentity" $ \o -> do
++    let unknown = KeyMap.keys o \\ ["includeMempoolIdentityPairs"]
++    unless (null unknown) $
++      fail $ "Unknown TraceOptionTransactionIdentity fields: " <> show unknown
++    TransactionIdentityLogOptions <$> maybe (pure False) parseJSON
++      (KeyMap.lookup "includeMempoolIdentityPairs" o)
++
++instance ToJSON TransactionIdentityLogOptions where
++  toJSON opts = object ["includeMempoolIdentityPairs" .= includeMempoolIdentityPairs opts]
++
++parseTransactionIdentityLogOptions :: Value -> Parser TransactionIdentityLogOptions
++parseTransactionIdentityLogOptions = withObject "node configuration" $ \o ->
++  maybe (pure defaultTransactionIdentityLogOptions) parseJSON
++    (KeyMap.lookup "TraceOptionTransactionIdentity" o)
++
++-- | Disabled output must not evaluate the ledger ID, serializer or hash. An
++-- unsupported era is explicit, not an invented hash or an empty transaction.
++transactionIdentityField
++  :: TransactionIdentityLogOptions -> Text -> Maybe (Text, Int) -> Object
++transactionIdentityField opts ledgerId serialized
++  | not (includeMempoolIdentityPairs opts) = mempty
++  | otherwise = KeyMap.singleton "txIdentity" $ object $
++      [ "schema" .= referenceSchema
++      , "encoding" .= referenceEncoding
++      , "ledgerTxId" .= ledgerId
++      , "serializedDomain" .= referenceDomain
++      , "derivation" .= ("mempool-original-bytes" :: Text)
++      ] <> case serialized of
++        Nothing -> ["status" .= ("unsupported_era" :: Text)]
++        Just (hash, size) -> [ "status" .= ("mapped" :: Text)
++                             , "serializedTxHash" .= hash, "bytes" .= size ]
++
++-- | Schema 3 (w49 @leios-main@): an endorser block names a transaction by the
++-- Blake2b-256 of the transaction's original CBOR bytes, as received, and by
++-- the length of those bytes. Schema 2 (prototype, w42-w47) hashed the node's
++-- re-encoding for block inclusion instead; the two are different domains.
++referenceSchema :: Int
++referenceSchema = 3
++
++referenceEncoding, referenceDomain :: Text
++referenceEncoding = "ledger-original-transaction"
++referenceDomain = "blake2b-256-serialized-transaction"
++
++-- | The fields every LeiosFetch object with transaction references carries.
++leiosReferenceMetadata :: Object
++leiosReferenceMetadata = KeyMap.fromList
++  [ ("txReferenceSchema", toJSON referenceSchema)
++  , ("txReferenceDomain", String referenceDomain)
++  , ("txEncoding", String referenceEncoding)
++  ]
++
++-- | Keep legacy output untouched unless explicitly configured. In suppressed
++-- mode the legacy object is not evaluated: no transaction dump is constructed
++-- and discarded. The caller supplies the canonical ledger transaction ID.
++transactionObject :: TransactionLogOptions -> Text -> Object -> Object
++transactionObject opts txId legacy = base <> fullId
++  where
++    base
++      | suppressTxBodies opts = KeyMap.fromList
++          [ ("txid", String $ Text.take 8 txId)
++          , ("txBodyOmitted", Bool True)
++          ]
++      | otherwise = legacy
++    fullId
++      | fullTxIds opts = KeyMap.singleton "txIdFull" (String txId)
++      | otherwise = mempty
++
++-- | Additive list fields retain order and multiplicity. The name distinguishes
++-- the identifier domain and its role, e.g. txsRemovedFull vs txIdsFull.
++fullTxIdsField :: TransactionLogOptions -> Key.Key -> [Text] -> Object
++fullTxIdsField opts key ids
++  | fullTxIds opts = KeyMap.singleton key (toJSON ids)
++  | otherwise = mempty
++
++-- | Payloads in peer traces are also lazy. Do not evaluate 'show txs' when
++-- suppression is selected. Counts and identity fields are supplied separately.
++transactionPayloadField :: TransactionLogOptions -> Key.Key -> Text -> Object
++transactionPayloadField opts key payload
++  | suppressTxBodies opts = KeyMap.singleton "txBodyOmitted" (Bool True)
++  | otherwise = KeyMap.singleton key (String payload)
+diff --git a/cardano-node/test/transaction-logging/Main.hs b/cardano-node/test/transaction-logging/Main.hs
+new file mode 100644
+index 0000000..a9e3f4d
+--- /dev/null
++++ b/cardano-node/test/transaction-logging/Main.hs
+@@ -0,0 +1,128 @@
++{-# LANGUAGE OverloadedStrings #-}
++
++module Main (main) where
++
++import           Cardano.Node.Tracing.TransactionLogging
++
++import           Control.Monad (forM_, unless)
++import           Data.Aeson (Value (..), eitherDecode, encode, object, toJSON, (.=))
++import qualified Data.Aeson.KeyMap as KeyMap
++import           Data.Aeson.Types (parseEither)
++import qualified Data.ByteString.Lazy.Char8 as BSL
++import           Data.Either (isLeft)
++import qualified Data.Text as Text
++
++main :: IO ()
++main = do
++  let parseConfig bytes = eitherDecode bytes >>= parseEither parseTransactionLogOptions
++      legacy = defaultTransactionLogOptions
++      compact = TransactionLogOptions True True
++      hashA = "deadbeef" <> Text.replicate 56 "0"
++      hashB = "deadbeef" <> Text.replicate 56 "1"
++      original = KeyMap.fromList [("txid", String "deadbeef"), ("tx", String "body")]
++      check name condition = do
++        unless condition $ fail name
++        putStrLn $ "PASS: " <> name
++
++  check "literal defaults are all disabled" $
++    defaultTransactionLogOptions == TransactionLogOptions False False &&
++    defaultLeiosReferenceLogOptions == LeiosReferenceLogOptions False &&
++    defaultTransactionIdentityLogOptions == TransactionIdentityLogOptions False
++  check "absent policy preserves defaults" $ parseConfig "{}" == Right legacy
++  let parseIdentity bytes = eitherDecode bytes >>= parseEither parseTransactionIdentityLogOptions
++      identities = TransactionIdentityLogOptions True
++  check "absent identity policy preserves defaults" $
++    parseIdentity "{}" == Right defaultTransactionIdentityLogOptions
++  check "empty identity policy preserves defaults" $
++    parseIdentity "{\"TraceOptionTransactionIdentity\":{}}" == Right defaultTransactionIdentityLogOptions
++  forM_ [False, True] $ \enabled -> check ("identity policy roundtrip " <> show enabled) $
++    parseIdentity (encode $ object ["TraceOptionTransactionIdentity" .= TransactionIdentityLogOptions enabled]) ==
++      Right (TransactionIdentityLogOptions enabled)
++  forM_ [ "{\"TraceOptionTransactionIdentity\":null}"
++        , "{\"TraceOptionTransactionIdentity\":{\"includeMempoolIdentityPairs\":null}}"
++        , "{\"TraceOptionTransactionIdentity\":{\"includeMempoolIdentityPairs\":\"true\"}}"
++        , "{\"TraceOptionTransactionIdentity\":{\"includeIdentityPairs\":true}}"
++        ] $ \bad -> check ("reject invalid identity policy " <> BSL.unpack bad) $
++          isLeft (parseIdentity bad)
++  check "disabled identities do not evaluate ID, serialization or hash" $
++    transactionIdentityField defaultTransactionIdentityLogOptions
++      (error "ID forced") (error "serialization forced") == mempty
++  check "enabled identities preserve both hash domains and size" $
++    KeyMap.lookup "txIdentity" (transactionIdentityField identities hashA (Just (hashB,202))) ==
++      Just (object ["schema" .= (3 :: Int), "encoding" .= ("ledger-original-transaction" :: Text.Text), "ledgerTxId" .= hashA,
++        "serializedDomain" .= ("blake2b-256-serialized-transaction" :: Text.Text),
++        "derivation" .= ("mempool-original-bytes" :: Text.Text),
++        "status" .= ("mapped" :: Text.Text), "serializedTxHash" .= hashB, "bytes" .= (202 :: Int)])
++  check "unsupported era is explicit" $
++    KeyMap.lookup "txIdentity" (transactionIdentityField identities hashA Nothing) ==
++      Just (object ["schema" .= (3 :: Int), "encoding" .= ("ledger-original-transaction" :: Text.Text), "ledgerTxId" .= hashA,
++        "serializedDomain" .= ("blake2b-256-serialized-transaction" :: Text.Text),
++        "derivation" .= ("mempool-original-bytes" :: Text.Text),
++        "status" .= ("unsupported_era" :: Text.Text)])
++  let parseLeios bytes = eitherDecode bytes >>= parseEither parseLeiosReferenceLogOptions
++  check "absent Leios policy preserves defaults" $ parseLeios "{}" == Right defaultLeiosReferenceLogOptions
++  check "Leios references opt in independently" $
++    parseLeios "{\"TraceOptionLeios\":{\"includeTxReferences\":true}}" == Right (LeiosReferenceLogOptions True)
++  check "empty Leios policy preserves defaults" $
++    parseLeios "{\"TraceOptionLeios\":{}}" == Right defaultLeiosReferenceLogOptions
++  forM_ [False, True] $ \refs -> forM_ [False, True] $ \ids -> forM_ [False, True] $ \bodies -> do
++    let config = encode $ object ["TraceOptionTransactions" .= TransactionLogOptions ids bodies,
++                                  "TraceOptionLeios" .= LeiosReferenceLogOptions refs,
++                                  "NetworkMagic" .= (164 :: Int)]
++    check ("independent startup policies " <> show (refs, ids, bodies)) $
++      parseLeios config == Right (LeiosReferenceLogOptions refs) &&
++      parseConfig config == Right (TransactionLogOptions ids bodies)
++  forM_ [False, True] $ \identitiesOn -> forM_ [False, True] $ \refs ->
++    forM_ [False, True] $ \ids -> forM_ [False, True] $ \bodies -> do
++      let config = encode $ object
++            [ "TraceOptionTransactions" .= TransactionLogOptions ids bodies
++            , "TraceOptionLeios" .= LeiosReferenceLogOptions refs
++            , "TraceOptionTransactionIdentity" .= TransactionIdentityLogOptions identitiesOn
++            ]
++      check ("all four independent switches " <> show (identitiesOn, refs, ids, bodies)) $
++        parseConfig config == Right (TransactionLogOptions ids bodies) &&
++        parseLeios config == Right (LeiosReferenceLogOptions refs) &&
++        parseIdentity config == Right (TransactionIdentityLogOptions identitiesOn)
++  forM_ [ "{\"TraceOptionLeios\":null}"
++        , "{\"TraceOptionLeios\":{\"includeTxReferences\":null}}"
++        , "{\"TraceOptionLeios\":{\"includeTxReference\":true}}"
++        , "{\"TraceOptionLeios\":{\"includeTxReferences\":\"true\"}}"
++        ] $ \bad -> check ("reject invalid Leios policy " <> BSL.unpack bad) $
++          isLeft (parseLeios bad)
++  check "empty policy preserves defaults" $
++    parseConfig "{\"TraceOptionTransactions\":{}}" == Right legacy
++  check "unrelated node settings are accepted" $
++    parseConfig "{\"NetworkMagic\":164}" == Right legacy
++  forM_ [False, True] $ \ids -> forM_ [False, True] $ \bodies -> do
++    let opts = TransactionLogOptions ids bodies
++    check ("round trip " <> show opts) $
++      parseConfig (encode $ object ["TraceOptionTransactions" .= opts]) == Right opts
++  forM_ [ "{\"TraceOptionTransactions\":null}"
++        , "{\"TraceOptionTransactions\":true}"
++        , "{\"TraceOptionTransactions\":{\"fullTxIds\":null}}"
++        , "{\"TraceOptionTransactions\":{\"fullTxIds\":\"true\"}}"
++        , "{\"TraceOptionTransactions\":{\"fullTxId\":true}}"
++        ] $ \bad -> check ("reject invalid policy " <> BSL.unpack bad) $
++          isLeft (parseConfig bad)
++  check "legacy does not evaluate the extra ID" $
++    transactionObject legacy (error "unexpected hash calculation") original == original
++  check "full ID addition retains legacy fields" $
++    transactionObject (TransactionLogOptions True False) hashA original ==
++      original <> KeyMap.singleton "txIdFull" (String hashA)
++  check "suppression does not evaluate legacy rendering" $
++    BSL.length (encode $ transactionObject compact hashA (error "body rendered")) > 0
++  check "suppression is independent of full ID selection" $
++    transactionObject (TransactionLogOptions False True) hashA original ==
++      KeyMap.fromList [("txid", String "deadbeef"), ("txBodyOmitted", Bool True)]
++  check "colliding prefixes retain different full identities" $
++    transactionObject compact hashA original /= transactionObject compact hashB original
++  check "batch order and duplicates survive" $
++    fullTxIdsField compact "txIdsFull" [hashB, hashA, hashB] ==
++      KeyMap.singleton "txIdsFull" (toJSON [hashB, hashA, hashB])
++  check "disabled lists do not evaluate IDs" $
++    fullTxIdsField legacy "txIdsFull" (error "IDs evaluated") == mempty
++  check "peer payload suppressed before Show" $
++    transactionPayloadField compact "txs" (error "Show evaluated") ==
++      KeyMap.singleton "txBodyOmitted" (Bool True)
++  check "legacy peer payload unchanged" $
++    transactionPayloadField legacy "txs" "body" == KeyMap.singleton "txs" (String "body")

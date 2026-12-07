@@ -8,7 +8,7 @@ Brian's answers to the seven questions in the [initial review](review/2026-11-25
 |---|---|---|
 | 1 | Act on the stalled live EC2 service? | **No.** Leave it untouched. |
 | 2 | Repository name, owner, visibility | **`local-mempool-health`**. No remote yet. |
-| 3 | Node baseline | **`rc-2026w48` if available, else a w47 tag.** On 2026-11-25 `rc-2026w48` did not exist, so the baseline is **`rc-2026w47`**. See [PROVENANCE.md](../PROVENANCE.md). |
+| 3 | Node baseline | **`rc-2026w48` if available, else a w47 tag.** On 2026-11-25 `rc-2026w48` did not exist, so the baseline became `rc-2026w47`. **On 2026-12-04 Brian switched it to `rc-2026w49`** (`leios-main`, respin). **On 2026-12-07, at Brian's request, it moved to `rc-2026w49a`**: the w49 chain, with one consensus query fix and no respin. The Operations Book's Musashi page still names w49. See [PROVENANCE.md](../PROVENANCE.md). |
 | 4 | Additions are unknown when any candidate's resources are unknown (S1) | **This is a bug.** Work on the deployment first, then discuss and fix it. See [the discussion note](discussion/s1-missing-candidate-resources.md). |
 | 5 | Keep per-channel body evidence and separate `[2,5)` and `≥5` bins in the data? | **Yes.** Done in the core: `channels` and `body_2_5`/`body_5_plus`. The figure is unchanged and still draws "≥2 s". |
 | 6 | Storage engine for application state | **PostgreSQL**, in a dedicated *schema* of the pod's PostgreSQL instance, not a separate database. Access to db-sync stays read-only. No SQLite. |
@@ -16,6 +16,7 @@ Brian's answers to the seven questions in the [initial review](review/2026-11-25
 
 ## Consequences
 
-- The deployment needs the w42 trace-formatter patches ported to the w47 node, `b9c1dbea`. B-0055 ported them to w46; that port has not been built yet. The parser's trace contract (`observations.FORMAT`) must be requalified against that build.
-- A db-sync revision compatible with w47 has to be identified. The only pin on record is leios-w42 `72e067fa`.
+- The deployment needs the transaction-logging patches on the w49a node, `e0341690`, because stock logging truncates txids and omits Leios references. They are ported in [`node/`](../node/README.md), with the reference schema bumped to 3. They still need a host-side build and test, and the parser has to be updated and requalified against that build.
+- w49 changes protocol rules the core relies on (the Leios tx hash domain, EB encoding and reference charge). See [the discussion note](discussion/w49-model-changes.md). The core is unchanged until those are agreed.
+- A db-sync revision that follows the respun w49 chain has to be identified. The only pin on record is leios-w42 `72e067fa`.
 - The application-state schema replaces B-0054's `reducer.sqlite` and `jobs.sqlite`. Its tables must give the same answers as `evidence.Evidence` (first-seen minima, never whole histories), and it has to commit ingest offsets in the same transaction as the derived facts.

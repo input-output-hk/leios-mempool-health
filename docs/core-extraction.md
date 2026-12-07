@@ -34,6 +34,7 @@
 - **S4:** `unresolved_fetch_references` is still an all-time count.
 - **S5:** an admission exactly *at* the reference time, with no body, is `unknown`.
 - **P1/P2:** the "×" marker and the "Block size [MB]" label are unchanged until the graphics discussion.
+- **w49 protocol rules:** the core still implements the prototype (w42–w47) hash domain, EB encoding and reference charge. See [the w49 note](discussion/w49-model-changes.md).
 
 ## Evidence
 

@@ -1,0 +1,320 @@
+diff --git a/cardano-node/src/Cardano/Node/Tracing/Tracers/Consensus.hs b/cardano-node/src/Cardano/Node/Tracing/Tracers/Consensus.hs
+new file mode 100644
+index 0000000..584f83a
+--- /dev/null
++++ b/cardano-node/src/Cardano/Node/Tracing/Tracers/Consensus.hs
+@@ -0,0 +1,118 @@
++{-# LANGUAGE FlexibleContexts #-}
++{-# LANGUAGE MagicHash #-}
++{-# LANGUAGE TypeFamilies #-}
++{-# LANGUAGE OverloadedStrings #-}
++-- Configured wrappers only; upstream consensus owns the default instances.
++module Cardano.Node.Tracing.Tracers.Consensus
++  (formatMempoolWith, formatMempoolWithIdentities, formatLocalTxSubmissionWith) where
++import Cardano.Logging hiding (detail)
++import Cardano.Node.Tracing.TransactionLogging
++import Ouroboros.Consensus.Block
++import Ouroboros.Consensus.Ledger.SupportsMempool
++import Ouroboros.Consensus.Mempool (TraceEventMempool(..), jsonMempoolRejectionDetails)
++import Ouroboros.Consensus.MiniProtocol.LocalTxSubmission.Server (TraceLocalTxSubmissionServerEvent(..))
++import Ouroboros.Consensus.Tracing
++import Data.Aeson (Value(String), (.=))
++import qualified Data.Aeson as Aeson
++import Data.Foldable (toList)
++import qualified Data.Text as Text
++import Cardano.Crypto.Hash (hashToStringAsHex)
++import Data.Array.Byte (ByteArray (..))
++import GHC.Exts (Int (I#), sizeofByteArray#)
++
++-- | The legacy instance below and the configured tracer share one formatter.
++formatMempoolWith
++  :: ( LogFormatting (ApplyTxErr blk)
++  , LogFormatting (GenTx blk)
++  , HasTxId (GenTx blk)
++  , Show (GenTxId blk)
++  , ConvertTxId blk
++  , LedgerSupportsMempool blk
++  , ConvertRawHash blk
++  ) => TransactionLogOptions -> DetailLevel -> TraceEventMempool blk -> Aeson.Object
++formatMempoolWith opts
++  | opts == defaultTransactionLogOptions = forMachine
++  | otherwise = formatMempoolUsing
++  (\dtal tx -> transactionObject opts (renderTxId $ txId tx) (forMachine dtal tx))
++  (fullTxIdsField opts "txsRemovedFull" . map renderTxId)
++
++-- | Pair the ledger ID with the hash and length of the transaction's original
++-- bytes, which an endorser block names it by (consensus
++-- 'txLeiosMemoizedHashAndBytes', memoized at admission). This adds no
++-- decoding, signature checking, or script execution. The same transaction
++-- received with a different encoding is a separate serialized variant.
++formatMempoolWithIdentities
++  :: ( LogFormatting (ApplyTxErr blk), LogFormatting (GenTx blk)
++     , HasTxId (GenTx blk), Show (GenTxId blk), ConvertTxId blk
++     , LedgerSupportsMempool blk, ConvertRawHash blk
++     )
++  => TransactionIdentityLogOptions -> TransactionLogOptions
++  -> DetailLevel -> TraceEventMempool blk -> Aeson.Object
++formatMempoolWithIdentities identityOpts opts
++  | identityOpts == defaultTransactionIdentityLogOptions && opts == defaultTransactionLogOptions = forMachine
++  | otherwise = formatMempoolUsing
++  (\dtal tx -> transactionObject opts (renderTxId $ txId tx) (forMachine dtal tx) <>
++    transactionIdentityField identityOpts (renderTxId $ txId tx)
++      (fmap (\(h, bytes) -> (Text.pack (hashToStringAsHex h), byteArrayLength bytes))
++        (txLeiosMemoizedHashAndBytes tx)))
++  (fullTxIdsField opts "txsRemovedFull" . map renderTxId)
++
++-- Keep the legacy instance's constraints unchanged: only the configured path
++-- requires extracting an ID from a transaction.
++formatMempoolUsing
++  :: ( LogFormatting (ApplyTxErr blk)
++     , LogFormatting (GenTx blk)
++     , Show (GenTxId blk)
++     , ConvertTxId blk
++     , LedgerSupportsMempool blk
++     , ConvertRawHash blk
++     )
++  => (DetailLevel -> GenTx blk -> Aeson.Object)
++  -> ([GenTxId blk] -> Aeson.Object)
++  -> DetailLevel -> TraceEventMempool blk -> Aeson.Object
++formatMempoolUsing renderTx fullIds dtal event = case event of
++  TraceMempoolAddedTx tx _mpSzBefore mpSzAfter ->
++    mconcat
++      [ "kind" .= String "TraceMempoolAddedTx"
++      , "tx" .= formatTx (txForgetValidated tx)
++      , "mempoolSize" .= forMachine dtal mpSzAfter
++      ]
++  TraceMempoolRejectedTx tx txApplyErr details mpSz ->
++    mconcat $
++      [ "kind" .= String "TraceMempoolRejectedTx"
++      , "tx" .= formatTx tx
++      , "mempoolSize" .= forMachine dtal mpSz
++      , "errdetails" .= jsonMempoolRejectionDetails details
++      ] <>
++      if dtal < DDetailed then [] else
++      [ "err" .= forMachine dtal txApplyErr ]
++  TraceMempoolRemoveTxs txs mpSz ->
++    mconcat
++      [ "kind" .= String "TraceMempoolRemoveTxs"
++      , "txs" .= map (\(tx, err) -> Aeson.object $
++          [ "tx" .= formatTx tx ] <>
++          [ "err" .= forMachine dtal err | dtal >= DDetailed ]) txs
++      , "mempoolSize" .= forMachine dtal mpSz
++      ]
++  TraceMempoolManuallyRemovedTxs txs0 txs1 mpSz ->
++    mconcat
++      [ "kind" .= String "TraceMempoolManuallyRemovedTxs"
++      , "txsRemoved" .= map (String . renderTxIdForDetails dtal) (toList txs0)
++      , "txsInvalidated" .= map formatTx txs1
++      , "mempoolSize" .= forMachine dtal mpSz
++      ] <> fullIds (toList txs0)
++  TraceMempoolAttemptingAdd tx ->
++    ("kind" .= String "TraceMempoolAttemptingAdd") <> ("tx" .= formatTx tx)
++  other -> forMachine dtal other
++  where
++    formatTx = renderTx dtal
++
++formatLocalTxSubmissionWith
++  :: (ConvertTxId blk, HasTxId (GenTx blk))
++  => TransactionLogOptions -> DetailLevel -> TraceLocalTxSubmissionServerEvent blk -> Aeson.Object
++formatLocalTxSubmissionWith opts detail event@(TraceReceivedTx tx) =
++  forMachine detail event <>
++    (if fullTxIds opts then "txIdFull" .= renderTxId (txId tx) else mempty)
++
++byteArrayLength :: ByteArray -> Int
++byteArrayLength (ByteArray bytes) = I# (sizeofByteArray# bytes)
+diff --git a/cardano-node/src/Cardano/Node/Tracing/Tracers/NodeToNode.hs b/cardano-node/src/Cardano/Node/Tracing/Tracers/NodeToNode.hs
+index 9e70a8e..0f027b5 100644
+--- a/cardano-node/src/Cardano/Node/Tracing/Tracers/NodeToNode.hs
++++ b/cardano-node/src/Cardano/Node/Tracing/Tracers/NodeToNode.hs
+@@ -9,10 +9,18 @@
+ {-# OPTIONS_GHC -Wno-orphans #-}
+ 
+ module Cardano.Node.Tracing.Tracers.NodeToNode
+-   (
++   ( formatLeiosFetchWith
+    ) where
+ 
++import           Cardano.Crypto.Hash (hashToStringAsHex)
++import           Cardano.Ledger.Dijkstra (DijkstraEra)
+ import           Cardano.Logging
++import           Cardano.Node.Tracing.TransactionLogging
++import           Ouroboros.Consensus.Leios.Types (EndorserBlock, LeiosPoint, LeiosTx (..),
++                   TxHash, deserialiseEndorserBlock, endorserBlockReferences, hashLeiosTx)
++import qualified Ouroboros.Consensus.MiniProtocol.LeiosFetch.Type as LF
++import qualified Data.IntSet as IntSet
++import qualified Data.IntSet.NonEmpty as NEIntSet
+ import           Ouroboros.Consensus.Block (ConvertRawHash, GetHeader, StandardHash, getHeader)
+ import           Ouroboros.Consensus.Ledger.SupportsMempool (GenTx, HasTxId,
+                    LedgerSupportsMempool)
+@@ -28,8 +36,12 @@ import qualified Ouroboros.Network.Protocol.TxSubmission2.Type as STX
+ 
+ import           Control.Monad.Class.MonadTime.SI (Time (..))
+ import           Data.Aeson (ToJSON (..), Value (String), (.=))
++import qualified Data.Aeson as Aeson
++import qualified Data.ByteString as BS
++import           Data.Foldable (toList)
+ import           Data.Proxy (Proxy (..))
+ import           Data.Text (pack)
++import qualified Data.Text as Text
+ import           Data.Time (DiffTime)
+ import           Network.TypedProtocol.Codec (AnyMessage (AnyMessageAndAgency))
+ 
+@@ -455,3 +467,46 @@ instance MetaTrace (TraceKeepAliveClient remotePeer) where
+   documentFor _ = Just ""
+ 
+   allNamespaces = [Namespace [] ["KeepAliveClient"]]
++
++--------------------------------------------------------------------------------
++-- LeiosFetch: opt-in transaction references (local-mempool-health, w49 port)
++--------------------------------------------------------------------------------
++
++-- | Add typed transaction references, never CBOR bodies, to the upstream
++-- LeiosFetch object. An endorser block's references are listed in the order
++-- the block names them, with zero-based positions; a reply's transactions in
++-- reply order, without inventing positions or a block association. A
++-- transactions request also gets its decoded zero-based @txIndices@, so
++-- consumers need not know the sparse bitmap's byte layout. A block
++-- whose bytes do not decode gets @txReferencesError@, never an empty list.
++formatLeiosFetchWith
++  :: LeiosReferenceLogOptions
++  -> DetailLevel
++  -> AnyMessage (LF.LeiosFetch LeiosPoint (Serialised EndorserBlock) LeiosTx)
++  -> Aeson.Object
++formatLeiosFetchWith opts detail event@(AnyMessageAndAgency _ msg)
++  | not (includeTxReferences opts) = forMachine detail event
++  | otherwise = forMachine detail event <> case msg of
++      LF.MsgLeiosBlock eb -> metadata <>
++        case deserialiseEndorserBlock (Proxy @DijkstraEra) eb of
++          Left err -> "txReferencesError" .= String (pack (show err))
++          Right block -> "txReferences" .=
++            [ Aeson.object ["index" .= ix, "serializedTxHash" .= hashText h, "bytes" .= size]
++            | (ix, (h, size)) <- zip [0 :: Int ..] (endorserBlockReferences block)
++            ]
++      LF.MsgLeiosBlockTxsRequest _point bitmaps -> metadata <>
++        ("txIndices" .= IntSet.toAscList (NEIntSet.toSet (LF.txsBitmapToTxIndices bitmaps)))
++      LF.MsgLeiosBlockTxs txs -> metadata <> mconcat
++        [ "txReferences" .=
++            [ Aeson.object ["serializedTxHash" .= hashText (hashLeiosTx tx),
++                            "bytes" .= BS.length (leiosTxBytes tx)]
++            | tx <- toList txs
++            ]
++        ]
++      _ -> mempty
++  where
++    hashText :: TxHash -> Value
++    hashText = String . Text.pack . hashToStringAsHex
++
++    metadata :: Aeson.Object
++    metadata = leiosReferenceMetadata
+diff --git a/cardano-node/src/Cardano/Node/Tracing/Tracers/TransactionSubmission.hs b/cardano-node/src/Cardano/Node/Tracing/Tracers/TransactionSubmission.hs
+new file mode 100644
+index 0000000..6092ae5
+--- /dev/null
++++ b/cardano-node/src/Cardano/Node/Tracing/Tracers/TransactionSubmission.hs
+@@ -0,0 +1,106 @@
++{-# LANGUAGE FlexibleContexts #-}
++{-# LANGUAGE GADTs #-}
++{-# LANGUAGE OverloadedStrings #-}
++
++-- | Configured representations at the node boundary. The network package's
++-- legacy instances, event types, namespaces, and protocols are unchanged.
++module Cardano.Node.Tracing.Tracers.TransactionSubmission
++  ( formatPeerWith
++  , formatSendRecvWith
++  , formatTxSubmissionWith
++  , formatTxOutboundWith
++  , formatTxInboundWith
++  , formatLocalSubmissionWith
++  ) where
++
++import           Cardano.Logging hiding (detail)
++import           Cardano.Node.Tracing.TransactionLogging
++import           Cardano.Node.Tracing.Tracers.NodeToClient ()
++import           Cardano.Node.Tracing.Tracers.NodeToNode ()
++import           Data.Aeson (Object, Value (String), (.=))
++import           Data.Foldable (toList)
++import           Data.Text (Text, pack)
++import           Network.Mux.Trace (TraceLabelPeer (..))
++import           Network.TypedProtocol.Codec (AnyMessage (AnyMessageAndAgency))
++import           Ouroboros.Network.Driver.Simple (TraceSendRecv (..))
++import qualified Ouroboros.Network.Protocol.LocalTxSubmission.Type as LTS
++import qualified Ouroboros.Network.Protocol.TxSubmission2.Type as STX
++import           Ouroboros.Network.Tracing ()
++import           Ouroboros.Network.TxSubmission.Inbound.V2 (TraceTxSubmissionInbound (..))
++import           Ouroboros.Network.TxSubmission.Outbound (TraceTxSubmissionOutbound (..))
++
++-- These two envelopes mirror the existing network instances without first
++-- rendering their payload. In particular, never overwrite an already-rendered
++-- msg field: doing so would still pay for the suppressed transaction dump.
++formatPeerWith
++  :: LogFormatting peer
++  => (DetailLevel -> a -> Object) -> DetailLevel -> TraceLabelPeer peer a -> Object
++formatPeerWith format detail (TraceLabelPeer peer event) =
++  ("peer" .= forMachine detail peer) <> format detail event
++
++formatSendRecvWith
++  :: (DetailLevel -> AnyMessage ps -> Object) -> DetailLevel -> TraceSendRecv ps -> Object
++formatSendRecvWith format detail event = case event of
++  TraceSendMsg msg -> ("kind" .= String "Send") <> ("msg" .= format detail msg)
++  TraceRecvMsg msg -> ("kind" .= String "Recv") <> ("msg" .= format detail msg)
++
++formatTxSubmissionWith
++  :: (Show txid, Show tx)
++  => TransactionLogOptions -> (txid -> Text) -> (tx -> txid)
++  -> DetailLevel -> AnyMessage (STX.TxSubmission2 txid tx) -> Object
++formatTxSubmissionWith opts renderId getId detail event
++  | opts == defaultTransactionLogOptions = forMachine detail event
++  | otherwise = case event of
++      AnyMessageAndAgency _ (STX.MsgReplyTxIds ids) ->
++        forMachine detail event <>
++          fullTxIdsField opts "txIdsFull" (map (renderId . fst) $ toList ids)
++      AnyMessageAndAgency _ (STX.MsgRequestTxs ids) ->
++        forMachine detail event <> fullTxIdsField opts "txIdsFull" (map renderId ids)
++      AnyMessageAndAgency agency (STX.MsgReplyTxs txs) ->
++        ("kind" .= String "MsgReplyTxs") <>
++        ("agency" .= String (pack $ show agency)) <>
++        ("numTxs" .= length txs) <>
++        transactionPayloadField opts "txs" (pack $ show txs) <>
++        fullTxIdsField opts "txIdsFull" (map (renderId . getId) txs)
++      _ -> forMachine detail event
++
++formatTxOutboundWith
++  :: (Show txid, Show tx)
++  => TransactionLogOptions -> (txid -> Text) -> (tx -> txid)
++  -> DetailLevel -> TraceTxSubmissionOutbound txid tx -> Object
++formatTxOutboundWith opts renderId getId detail event
++  | opts == defaultTransactionLogOptions = forMachine detail event
++  | otherwise = case event of
++      TraceTxSubmissionOutboundRecvMsgRequestTxs ids ->
++        forMachine detail event <> fullTxIdsField opts "txIdsFull" (map renderId ids)
++      TraceTxSubmissionOutboundSendMsgReplyTxs txs ->
++        ("kind" .= String "TraceTxSubmissionOutboundSendMsgReplyTxs") <>
++        ("numTxs" .= length txs) <>
++        (if suppressTxBodies opts || detail == DDetailed
++          then transactionPayloadField opts "txs" (pack $ show txs)
++          else mempty) <>
++        fullTxIdsField opts "txIdsFull" (map (renderId . getId) txs)
++      _ -> forMachine detail event
++
++formatLocalSubmissionWith
++  :: TransactionLogOptions -> (tx -> Text)
++  -> DetailLevel -> AnyMessage (LTS.LocalTxSubmission tx err) -> Object
++formatLocalSubmissionWith opts renderId detail event =
++  forMachine detail event <> case event of
++    AnyMessageAndAgency _ (LTS.MsgSubmitTx tx)
++      | fullTxIds opts -> "txIdFull" .= renderId tx
++    _ -> mempty
++
++formatTxInboundWith
++  :: (Show txid, Show tx)
++  => TransactionLogOptions -> (txid -> Text)
++  -> DetailLevel -> TraceTxSubmissionInbound txid tx -> Object
++formatTxInboundWith opts renderId detail event =
++  forMachine detail event <> case event of
++    TraceTxSubmissionCollected ids -> idsField ids
++    TraceTxInboundAddedToMempool ids _ -> idsField ids
++    TraceTxInboundRejectedFromMempool ids _ -> idsField ids
++    TraceTxInboundRequestTxs ids -> idsField ids
++    _ -> mempty
++  where
++    idsField = fullTxIdsField opts "txIdsFull" . map renderId
