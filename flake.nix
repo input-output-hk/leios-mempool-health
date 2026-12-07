@@ -19,13 +19,21 @@
     # in nix/patched-node.nix). Deliberately no `follows`: upstream's own
     # nixpkgs and haskell.nix are what cache.iog.io has built.
     cardano-node.url = "github:IntersectMBO/cardano-node/e03416909feecf583004640c7b914b40f780f95c";
+
+    # cardano-db-sync for the w49 chain: tag leios-w49 (2026-12-06), whose
+    # cabal.project pins the w49 node 2d43d1c5, consensus d6856cd1, ledger
+    # 7e72138b and network 7732e7ec (decision of 2026-12-07). No `follows`,
+    # for the same cache reason as cardano-node.
+    cardano-db-sync.url = "github:IntersectMBO/cardano-db-sync/c4ddd67bdd67b20e1992bb20a57fdc25d7bded3b";
   };
 
   outputs =
     {
+      self,
       nixpkgs,
       flake-utils,
       cardano-node,
+      cardano-db-sync,
       ...
     }:
     flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" ] (
@@ -38,6 +46,16 @@
           inherit cardano-node system;
           patchDir = ./node/patches;
           pinsEnv = ./node/pins.env;
+        };
+
+        # The relay pod's images (deploy/relay.yaml).
+        images = pkgs.callPackage ./nix/images.nix {
+          inherit (node) cardano-node cardano-cli cardano-tracer;
+          nodeRev = cardano-node.rev;
+          cardano-db-sync = cardano-db-sync.packages.${system}.default;
+          dbSyncSchema = "${cardano-db-sync}/schema";
+          dbSyncRev = cardano-db-sync.rev;
+          revision = self.rev or self.dirtyRev or "unknown";
         };
 
         python = pkgs.python3.withPackages (
@@ -68,11 +86,16 @@
           inherit (node)
             cardano-node
             cardano-tracer
+            cardano-cli
             transaction-logging-test
             transaction-logging-integration
             node-verify
             ;
           cardano-node-src = node.src;
+          # Streamed: `$(nix build --print-out-paths .#image-relay-node) | podman load`.
+          image-relay-node = images.relay-node;
+          image-relay-tracer = images.relay-tracer;
+          image-relay-dbsync = images.relay-dbsync;
           default = node.node-verify;
         };
 

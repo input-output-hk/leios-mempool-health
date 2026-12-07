@@ -1,0 +1,14 @@
+# Musashi network files and the db-sync config, copied from https://book.play.dev.cardano.org/environments-pre/leios
+# on 2026-12-07 for node release rc-2026w49a (the book names rc-2026w49; same chain).
+# MinNodeVersion then: 11.3.0.164-rc-2026w49 (informational; cardano-node does not read it).
+# The eight network-file hashes equal input-output-hk/txgen nix/musashi/SOURCES of 2026-12-05.
+# Refresh: re-download the nine files, then `sha256sum *.json` here.
+37a396d6cd03f6083bd971f8e8495d07d1af25a513ee2e7a244900dbe5b49a68  shelley-genesis.json
+4cc8a76738048bb1b77e951be64a0fdd8e4e5d8eb683460383c6ecfda26bf6bd  dijkstra-genesis.json
+5e5b1f0776c6d84bcd15bc7df4f9368884b7c433296657e54722175ce71f1318  alonzo-genesis.json
+7d9302dcb8b61e620d4f325bc317c112dacc920d122d2b22da0b74bbe545db2d  byron-genesis.json
+b5ed14be3a7347a52c8e509bd9a75601c404826807e7537090d7b7bee5c31457  config.json
+cb6b54cc8707df81acbe65061ef6bee1b8e4ae993fd4749ea216666e6b1007d5  db-sync-config.json
+ccd8bf58a5acfb29d048562dfcd42aed81aec45af0e9b082b041fe71ba476d2f  peer-snapshot.json
+e2cb1e34a6e0ec07f06e7fcf5495271f5a24a162d2a988c46ddd4836e013bfea  conway-genesis.json
+eaac2c4782cba20a08dd39e6ce06c2960759079801c52c2ad46ad77a59fc466d  topology.json

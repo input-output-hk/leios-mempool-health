@@ -1,0 +1,24 @@
+{
+  "networkMagic": 164,
+  "network": {
+    "tag": "AcceptAt",
+    "contents": "/ipc/tracer.socket"
+  },
+  "logging": [
+    {
+      "logRoot": "/logs",
+      "logMode": "FileMode",
+      "logFormat": "ForMachine"
+    }
+  ],
+  "rotation": {
+    "rpFrequencySecs": 60,
+    "rpLogLimitBytes": 100000000,
+    "rpMaxAgeHours": 87600,
+    "rpKeepFilesNum": 100000
+  },
+  "hasPrometheus": {
+    "epHost": "127.0.0.1",
+    "epPort": 12808
+  }
+}

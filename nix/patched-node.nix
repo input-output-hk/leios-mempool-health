@@ -50,6 +50,8 @@ let
 
   cardano-node-patched = setGitRev node.components.exes.cardano-node;
   cardano-tracer = project.hsPkgs.cardano-tracer.components.exes.cardano-tracer;
+  # Unpatched, from the same build plan: for `query tip` inside the pod.
+  cardano-cli = setGitRev project.hsPkgs.cardano-cli.components.exes.cardano-cli;
 
   # Running the test suites (`checks` run them; `components.tests` only build them).
   transaction-logging-test = node.checks.transaction-logging-test;
@@ -62,6 +64,7 @@ assert lib.assertMsg (cardano-node.rev == pinnedSha) ''
   inherit
     src
     cardano-tracer
+    cardano-cli
     transaction-logging-test
     transaction-logging-integration
     ;

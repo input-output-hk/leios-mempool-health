@@ -1,0 +1,108 @@
+{
+  "TraceOptionNodeName": "relay",
+  "TraceOptionForwarder": {
+    "queueSize": 262144
+  },
+  "TraceOptionTransactions": {
+    "fullTxIds": true,
+    "suppressTxBodies": true
+  },
+  "TraceOptionLeios": {
+    "includeTxReferences": true
+  },
+  "TraceOptionTransactionIdentity": {
+    "includeMempoolIdentityPairs": true
+  },
+  "TraceOptions": {
+    "Mempool": {
+      "severity": "Debug",
+      "detail": "DDetailed",
+      "backends": [
+        "Forwarder",
+        "EKGBackend",
+        "PrometheusSimple suffix 127.0.0.1 12798"
+      ]
+    },
+    "Mempool.AttemptAdd": {
+      "severity": "Debug",
+      "detail": "DDetailed",
+      "backends": [
+        "Forwarder",
+        "EKGBackend",
+        "PrometheusSimple suffix 127.0.0.1 12798"
+      ]
+    },
+    "Mempool.Synced": {
+      "severity": "Silence"
+    },
+    "TxSubmission": {
+      "severity": "Debug",
+      "detail": "DDetailed",
+      "backends": [
+        "Forwarder",
+        "EKGBackend",
+        "PrometheusSimple suffix 127.0.0.1 12798"
+      ]
+    },
+    "LeiosFetch.Remote": {
+      "severity": "Debug",
+      "detail": "DDetailed",
+      "backends": [
+        "Forwarder",
+        "EKGBackend",
+        "PrometheusSimple suffix 127.0.0.1 12798"
+      ]
+    },
+    "ChainSync.Client.RolledBack": {
+      "severity": "Debug",
+      "backends": [
+        "Forwarder",
+        "EKGBackend",
+        "PrometheusSimple suffix 127.0.0.1 12798"
+      ]
+    },
+    "ChainSync.Client.FoundIntersection": {
+      "severity": "Debug",
+      "backends": [
+        "Forwarder",
+        "EKGBackend",
+        "PrometheusSimple suffix 127.0.0.1 12798"
+      ]
+    },
+    "ChainSync.Client.Termination": {
+      "severity": "Debug",
+      "backends": [
+        "Forwarder",
+        "EKGBackend",
+        "PrometheusSimple suffix 127.0.0.1 12798"
+      ]
+    },
+    "BlockFetch.Remote.Receive.Block": {
+      "severity": "Debug",
+      "detail": "DDetailed",
+      "backends": [
+        "Forwarder",
+        "EKGBackend",
+        "PrometheusSimple suffix 127.0.0.1 12798"
+      ]
+    },
+    "ChainDB.AddBlockEvent.AddedToCurrentChain": {
+      "severity": "Debug",
+      "detail": "DDetailed",
+      "backends": [
+        "Forwarder",
+        "EKGBackend",
+        "PrometheusSimple suffix 127.0.0.1 12798"
+      ]
+    },
+    "ChainDB.AddBlockEvent.SwitchedToAFork": {
+      "severity": "Debug",
+      "detail": "DDetailed",
+      "backends": [
+        "Forwarder",
+        "EKGBackend",
+        "PrometheusSimple suffix 127.0.0.1 12798"
+      ]
+    }
+  }
+}
