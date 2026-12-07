@@ -2,12 +2,13 @@
 
 # To discuss: what rc-2026w49 changes for the model
 
-**Status:** found while porting the logging patches (2026-12-04). **Agreed 2026-12-07** as recommended (see [decisions](../decisions.md)). Implemented the same day, except W6 (db-sync SQL), which is still to do:
+**Status:** found while porting the logging patches (2026-12-04). **Agreed 2026-12-07** as recommended (see [decisions](../decisions.md)). Implemented the same day:
 
 - W1: `resources.from_row` reads db-sync's block-format `0x84` rows; the serialized hash and size are those of the stored bytes, and `tx.size` must be one byte less (the mempool format).
 - W2: `cbor.eb_body_hash` already reproduced every captured EB hash and size (7,929 of 7,929); it now also rejects empty and duplicate references, as the ledger does.
 - W3: packing follows the ledger. No per-transaction EB overhead, references `34 + uint_size(S)`, and RB framing `3 + uint_size(n)` (the prototype's 5 bytes from 24 transactions was wrong from 256). The 3-vs-4 mempool question resolves: the mempool measures the mempool format, `S - 1`, plus 4.
 - W5: the parser reads `txIndices` and checks them against its own bitmap decode.
+- W6: `dbsync.py` projects blocks, parameters and certificates from db-sync `leios-w49` (`c4ddd67b`, stage two 58). Dijkstra is protocol major 12 (ledger `ProtVerLow`), and the w49 certificate rule (ledger `LEIOSCERT`) is the core's timing rule: same epoch, parent's announcement, gap ≥ ⌈(3·L_ann + L_vote + L_diff)/slot⌉. The certificate's signers moved from `block` to `leios_cert`. Checked against rows shaped as psycopg returns them; `deploy/check-dbsync.sql` checks the queries, and the W3 byte rules, against the live database.
 - W7: hand-checked examples re-derived; parity with B-0054 kept wherever the rules coincide (see `tests/test_parity.py`).
 - W8: node patch 0005 adds `txIdsFull`; the parser reads it and rejects an RB body without it.
 
