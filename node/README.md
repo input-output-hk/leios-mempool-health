@@ -17,13 +17,14 @@ The diagnostic needs opt-in transaction-logging patches; stock node logging is n
 
 ## Patches
 
-`patches/` holds three node patches, ported to w49 on 2026-12-04 from B-0055's node patches 0002–0004 (arc-leios-ha `f8de6f69`). Those in turn come from Brian's cardano-node fork, `65dd69d1..ccd3ce75`; B-0055's `provenance.json` lists the original commits. cardano-node is Apache-2.0, and the patched files carry that license. The MEV front-run patches are not included.
+`patches/` holds four node patches. 0002–0004 were ported to w49 on 2026-12-04 from B-0055's node patches 0002–0004 (arc-leios-ha `f8de6f69`). Those in turn come from Brian's cardano-node fork, `65dd69d1..ccd3ce75`; B-0055's `provenance.json` lists the original commits. 0005 is new in this repository (2026-12-07, W8 of [the w49 discussion](../docs/discussion/w49-model-changes.md)). cardano-node is Apache-2.0, and the patched files carry that license. The MEV front-run patches are not included.
 
 | Patch | Content |
 |---|---|
 | `0002` | Logging policy, lazy rendering helpers, dispatcher adapter, lightweight tests |
 | `0003` | Configured mempool, submission and LeiosFetch formatters |
 | `0004` | Dispatcher wiring, Cabal suites, integration tests, formatter guide |
+| `0005` | Full transaction ids of RB bodies received over BlockFetch (`txIdsFull`), under `fullTxIds` |
 
 ### What the w49 port changed
 
@@ -37,6 +38,7 @@ The diagnostic needs opt-in transaction-logging patches; stock node logging is n
 - **EB membership:** the fetched block is decoded as a Dijkstra endorser block, which is the ledger's `EbReferences` map. References are listed in the order the block lists them. A block that fails to decode is logged with `txReferencesError` instead of `txReferences`, so an undecodable block never looks like an empty one.
 - **New `txIndices`:** each transaction request now carries its decoded zero-based positions, ascending, computed by consensus's own `txsBitmapToTxIndices`. Upstream's `bitmaps` field is unchanged.
 - **Wiring:** the patches target the new message type, `LeiosFetch LeiosPoint (Serialised EndorserBlock) LeiosTx`. The three conflicting files from 0004 (`cardano-node.cabal`, `API.hs`, `Tracers.hs`) were merged by hand.
+- **RB-body transaction ids (0005):** the Leios prototype's stock BlockFetch formatter listed a received block's txids (`txIds`) through consensus's `HasTxs`. On `leios-main` that class moved to consensus's test libraries and the field was dropped. 0005 adds a node-local `HasBlockTxIds` (Shelley-based eras: the ledger `txIdTx` of each top-level transaction, in block order; Byron: none), puts it in `TraceConstraints` where `HasTxs` was, and adds `txIdsFull` to `BlockFetch.Remote.*.Block` when `fullTxIds` is on. A Byron block gets `txIdsUnavailable`, never an empty list. Other BlockFetch messages, and all of them with the option off, keep upstream's output.
 - **Tests:** the formatter test's dependencies are adjusted (`containers` dropped; `mtl`, `nonempty-containers` and `cardano-crypto-class` added). The Leios tests are rewritten for the new types:
   - a test that an undecodable block is logged as an error;
   - a test that request indices round-trip across chunk boundaries;
@@ -64,11 +66,12 @@ The script checks the patch checksums and the checkout's commit, and refuses a d
 
 ## Status (2026-12-07)
 
-- **Applies:** `apply.sh` applies all three patches to a fresh `2d43d1c5` worktree, and the result is identical to the port tree. On 2026-12-07 they also applied unchanged to a fresh `e0341690` (w49a) worktree, whose result differs from the w49 tree only in upstream's `cabal.project`.
+- **Applies:** `apply.sh` applies the patches to a fresh `2d43d1c5` worktree, and the result is identical to the port tree. On 2026-12-07 they also applied unchanged to a fresh `e0341690` (w49a) worktree, whose result differs from the w49 tree only in upstream's `cabal.project`. With 0005 (2026-12-07) all four apply to a fresh `e0341690`, with the same result. 0005 changes a file 0002 creates, so `apply.sh` now checks the patches in order, each on top of the last, in a scratch index before touching the work tree.
+- **0005 is not yet built.** It needs a host `nix build .#node-verify`; its new tests are in `transaction-logging-integration`.
 - **Builds and passes its tests on the host (2026-12-07, `nix build .#node-verify`):** `transaction-logging-test` passed 64 of 64 checks, and `transaction-logging-integration` 16 of 16. `cardano-node` reports gitrev `e0341690`, and `cardano-tracer` builds. The first attempt failed on four `-Werror` errors in 0003, now fixed: `detail` shadowed `Cardano.Logging.detail` in `formatLeiosFetchWith`, and `Show (GenTxId blk)` was a redundant constraint on the three mempool formatters. GHC isn't available in this container, so build only on the host.
   - The integration test asserts that `endorserBlockReferences` keeps the order the block was built in. Checked against the source on 2026-12-07, this holds. At ledger `7e72138b`, `EbReferences` wraps a `Data.SimpleOMap.Strict.OMap`, an insertion-ordered map. `decodeOMap` keeps wire order and fails on duplicate keys, and `endorserBlockReferences` reads it via `IsList.toList`, which keeps that order. So `index` is the position on the wire. The Dijkstra decoder also rejects an empty reference map ("Empty EbReferences are not allowed"), so an empty EB is logged as `txReferencesError`.
 - **Not runtime-qualified.** The relay pod in [`deploy/relay.yaml`](../deploy/relay.yaml) runs the patched node on Musashi and captures its traces through `cardano-tracer`. Its images are `.#image-relay-node` and `.#image-relay-tracer`; the node config is the book's Musashi `config.json` merged with [`nix/relay/node-config-overlay.json`](../nix/relay/node-config-overlay.json). After a run, check the captured output, then requalify the parser.
-- **The parser has not been updated for schema 3 or `txIndices`.** `observations.py` still expects the w47 output: schema 2, `leios-block-transaction`, and dense `(chunk, word)` bitmaps. That is deliberately left for after the model questions in [docs/discussion/w49-model-changes.md](../docs/discussion/w49-model-changes.md).
+- **Parser (2026-12-07):** `observations.py` reads schema 3, `txIndices` (checked against an independent decode of `bitmaps`) and `txIdsFull`, as agreed in [docs/discussion/w49-model-changes.md](../docs/discussion/w49-model-changes.md). Over the 2026-12-07 capture it accepts every schema-3 record; RB bodies wait for 0005.
 
 ## Node configuration
 

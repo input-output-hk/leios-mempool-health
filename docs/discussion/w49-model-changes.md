@@ -2,7 +2,14 @@
 
 # To discuss: what rc-2026w49 changes for the model
 
-**Status:** found while porting the logging patches (2026-12-04). The core in `src/` is **unchanged** and still implements the prototype (w42–w47) rules, and its parity with B-0054 still holds. Each item below needs your agreement before the core changes, because the counts and packing depend on it.
+**Status:** found while porting the logging patches (2026-12-04). **Agreed 2026-12-07** as recommended (see [decisions](../decisions.md)). Implemented the same day, except W6 (db-sync SQL), which is still to do:
+
+- W1: `resources.from_row` reads db-sync's block-format `0x84` rows; the serialized hash and size are those of the stored bytes, and `tx.size` must be one byte less (the mempool format).
+- W2: `cbor.eb_body_hash` already reproduced every captured EB hash and size (7,929 of 7,929); it now also rejects empty and duplicate references, as the ledger does.
+- W3: packing follows the ledger. No per-transaction EB overhead, references `34 + uint_size(S)`, and RB framing `3 + uint_size(n)` (the prototype's 5 bytes from 24 transactions was wrong from 256). The 3-vs-4 mempool question resolves: the mempool measures the mempool format, `S - 1`, plus 4.
+- W5: the parser reads `txIndices` and checks them against its own bitmap decode.
+- W7: hand-checked examples re-derived; parity with B-0054 kept wherever the rules coincide (see `tests/test_parity.py`).
+- W8: node patch 0005 adds `txIdsFull`; the parser reads it and rejects an RB body without it.
 
 `rc-2026w49` is built from `leios-main` and "no longer carries the prototype's wire and certificate formats, so it requires a respin" of `musashi`. Sources: consensus `d6856cd1` (w49a's `9a86feeb` changes only node-to-client queries, so it changes nothing here), `Ouroboros.Consensus.Leios.Types`, `Shelley.Ledger.Mempool`, and `LeiosFetch.Type`.
 

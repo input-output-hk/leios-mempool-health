@@ -66,7 +66,7 @@ def admit(
 
 
 def raw(ns: str = "Mempool.AddedTx", kind: str = "TraceMempoolAddedTx") -> dict[str, Any]:
-    """A tracer ``ForMachine`` object in the deployed w42 shape."""
+    """A tracer ``ForMachine`` object in the w49a relay's shape."""
     return dict(
         at="2026-11-19T17:19:15.160073608Z",
         host=HOST,

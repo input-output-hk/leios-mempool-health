@@ -140,22 +140,68 @@ def test_postgresql_numeric_validity_is_exact_integer() -> None:
 
 
 def test_cbor_body_signed_and_declared_zero_distinct() -> None:
-    raw = bytes.fromhex("83a0a0f6")
+    # Block format [body {}, witnesses {}, no auxiliary data, valid]: 84 a0 a0 f6 f5.
+    raw = bytes.fromhex("84a0a0f6f5")
     txid = hashlib.blake2b(bytes.fromhex("a0"), digest_size=32).hexdigest()
     r = resources.from_row(dict(cbor=raw, size=4, valid_contract=True, txid=txid))
+    # Body 1 byte; mempool format 4 (no flag); original bytes 5; no redeemers, so 0 declared.
     assert (r.body_bytes, r.mempool_serialized_bytes, r.signed_bytes, r.declared_memory) == (
         1,
         4,
         5,
         0,
     )
-    assert (
-        r.serialized_hash
-        == hashlib.blake2b(bytes.fromhex("84a0a0f6f5"), digest_size=32).hexdigest()
-    )
+    assert r.serialized_hash == hashlib.blake2b(raw, digest_size=32).hexdigest()
     with pytest.raises(ValueError, match="ledger identity"):
         resources.from_row(dict(cbor=raw, size=4, valid_contract=True, txid=T))
     assert resources.from_row(dict(cbor=None, txid=T)).declared_memory is None
+
+
+@pytest.mark.parametrize(
+    ("cbor", "size", "valid", "match"),
+    [
+        ("83a0a0f6", 4, True, "Unqualified"),  # the prototype's mempool-format row
+        ("84a0a0f6f5", 5, True, "size/trailing"),  # tx.size is the mempool format, S - 1
+        ("84a0a0f6f5", 4, False, "flag disagrees"),
+        ("84a0a0f6f500", 4, True, "size/trailing"),
+    ],
+)
+def test_cbor_representation_is_checked(cbor: str, size: int, valid: bool, match: str) -> None:
+    txid = hashlib.blake2b(bytes.fromhex("a0"), digest_size=32).hexdigest()
+    with pytest.raises(ValueError, match=match):
+        resources.from_row(
+            dict(cbor=bytes.fromhex(cbor), size=size, valid_contract=valid, txid=txid)
+        )
+
+
+# A real transaction (Musashi, slot 416072), as db-sync leios-w49 stored it, and the
+# identity pair the w49a relay logged when it admitted it. The two come from different
+# programs; from_row must reproduce the node's hash and size from db-sync's bytes.
+REAL_TX = bytes.fromhex(
+    "84a300d90102828258204114f394ab8053e4c90bbf3dc9405f9a02ec8ba0cc16c1683ce156ab94f597"
+    "99008258207be08ce6507e69902f60d03a3e27ed342d0c14423fd4cd9835c4bdc4192e24e618400181"
+    "82581d6032009832a7fb73319574e1ab2093225dcd72801cf6ddf583acd825e61b0000000aa6a09c2d"
+    "021a0002aa69a100d90102818258204e84bc5e4e14ba64531bab8db8a4cb00155805b5018ef9b41def"
+    "6378b90078d05840ab252e9a39b78359ed26218e11986eb6fdf76b41f7f8470f8c54cd219b9a88cd39"
+    "53d935caae68ea12f82203d373acc7c3f92850ceb4c8db036b4210ea74600af6f5"
+)
+
+
+def test_real_dbsync_row_matches_the_node_identity_pair() -> None:
+    r = resources.from_row(
+        dict(
+            cbor=REAL_TX,
+            size=237,
+            valid_contract=True,
+            txid="6c4f7029370091950d187b93f346d6b0b8664ac6f69015607f9bcb86cefcc59c",
+        )
+    )
+    assert (r.serialized_hash, r.signed_bytes) == (
+        "41285abdb24e806eb9508793dc914f0611c24e8273ffdd84bffa46bf621b6806",
+        238,
+    )
+    assert (r.mempool_serialized_bytes, r.declared_steps, r.declared_memory) == (237, 0, 0)
+    assert len(r.inputs) == 2
 
 
 def test_nested_resource_is_not_top_level_zero() -> None:

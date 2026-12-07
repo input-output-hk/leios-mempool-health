@@ -4,12 +4,18 @@ This is *not* executable or optimal block construction. Candidates are taken in
 admission order and accepted while every joint limit still holds; it ignores producer
 possession, dependencies, reference scripts and ledger feasibility.
 
-Byte accounting follows the pinned serializer:
+Byte accounting follows the w49 (Dijkstra) ledger rules, where a transaction's size ``S``
+(``signed_bytes``) is the length of its original block-format bytes:
 
-* An RB body is ``[txs, null, null]``: 4 framing bytes for at most 23 transactions,
-  5 from 24 (the CBOR list head grows by one byte).
-* A certified EB charges each transaction its signed size + 3, and each EB reference
-  ``34 + uint_size(signed + 3)`` against ``leios_max_eb_references_size - 5``.
+* An RB body is ``[txs, null, null]`` (an RB carrying a certificate has no
+  transactions), so it adds ``3 + uint_size(n)`` framing bytes to the sum of ``S``: 4 for
+  at most 23 transactions, 5 from 24, 6 from 256 (the CBOR list head grows).
+* A certified EB charges each transaction ``S`` against ``leios_max_eb_txs_size``, as the
+  ledger's ``validateEbTxsSize`` does, with no per-transaction overhead. (The producer's
+  mempool measures the mempool format, ``S - 1``, plus 4; that is its own margin, not a
+  validity rule.) Each EB reference costs ``34 + uint_size(S)`` against
+  ``leios_max_eb_references_size - 5``, reserving the largest map head.
+* ``max_tx_size`` limits the mempool format, ``S - 1`` (the ledger's ``sizeTxF``).
 """
 
 from collections.abc import Sequence
@@ -22,7 +28,6 @@ from .timing import Envelope
 
 METRICS = ("count", "signed_bytes", "declared_steps", "declared_memory")
 RESOURCES = METRICS[1:]
-EB_TX_OVERHEAD = 3
 
 
 @dataclass(frozen=True)
@@ -56,21 +61,20 @@ class Packing:
 
 def body_framing(count: int) -> int:
     """Bytes of ``[txs, null, null]`` around ``count`` transactions in an RB body."""
-    return 4 if count <= 23 else 5
+    return 3 + uint_size(count)
 
 
 def reference_charge(signed_bytes: int) -> int:
-    """EB reference cost of one transaction (the node's ``sizeTxF + 4``)."""
+    """EB reference cost of one transaction: a 32-byte hash key and its size value."""
     if type(signed_bytes) is not int or signed_bytes < 1:
         raise ValueError("Positive exact signed size required")
-    return 34 + uint_size(signed_bytes + EB_TX_OVERHEAD)
+    return 34 + uint_size(signed_bytes)
 
 
-def _charge(r: TxResources, certifying: bool) -> tuple[int, int, int]:
+def _charge(r: TxResources) -> tuple[int, int, int]:
     assert r.signed_bytes is not None and r.declared_steps is not None
     assert r.declared_memory is not None
-    overhead = EB_TX_OVERHEAD if certifying else 0
-    return (r.signed_bytes + overhead, r.declared_steps, r.declared_memory)
+    return (r.signed_bytes, r.declared_steps, r.declared_memory)
 
 
 def capacity(params: ProtocolParams, certifying: bool) -> tuple[int, int, int]:
@@ -115,7 +119,7 @@ def _exclusion(
         return "canonical_phase2_invalid_not_modeled"
     assert r.signed_bytes is not None and r.declared_steps is not None
     assert r.declared_memory is not None
-    # max_tx_size limits the unsigned encoding, which is one byte shorter.
+    # max_tx_size limits the mempool format, which omits the trailing phase-2 flag.
     if (
         r.signed_bytes - 1 > params.max_tx_size
         or r.declared_steps > params.max_tx_ex_steps
@@ -144,10 +148,10 @@ def pack(
     assert params.leios_max_eb_references_size is not None
     certifying = envelope is Envelope.CERTIFIED_CLOSURE
     limits = capacity(params, certifying)
-    used = [sum(_charge(r, certifying)[i] for r in actual) for i in range(3)]
+    used = [sum(_charge(r)[i] for r in actual) for i in range(3)]
     if not certifying:
         used[0] += body_framing(len(actual))
-    references = sum(34 + uint_size((r.signed_bytes or 0) + EB_TX_OVERHEAD) for r in actual)
+    references = sum(reference_charge(_charge(r)[0]) for r in actual)
     reference_capacity = params.leios_max_eb_references_size - 5
     overflow = any(u > lim for u, lim in zip(used, limits, strict=True)) or (
         certifying and references > reference_capacity
@@ -169,7 +173,7 @@ def pack(
             elif spent.intersection(r.inputs):
                 reason = "known_input_conflict"
             else:
-                cost = list(_charge(r, certifying))
+                cost = list(_charge(r))
                 if not certifying:
                     n = len(actual) + len(selected)
                     cost[0] += body_framing(n + 1) - body_framing(n)
@@ -244,12 +248,12 @@ def count_projection(packing: Packing, envelope: Envelope) -> CountProjection:
 
     def byte_fits(k: int) -> bool:
         # Compare k copies of the mean, scaled by n to stay in exact integers.
-        cost = k * (signed + (EB_TX_OVERHEAD * n if certifying else 0))
+        cost = k * signed
         if not certifying:
             cost += n * body_framing(k)
         return cost <= n * byte_limit
 
-    # Binary search: exact at the 23/24 framing jump, with no float rounding.
+    # Binary search: exact at the framing jumps (24, 256), with no float rounding.
     low, high = 0, byte_limit * n // signed + 1
     while low + 1 < high:
         mid = (low + high) // 2

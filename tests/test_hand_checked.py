@@ -1,6 +1,9 @@
 """Examples whose expected values were worked out by hand, not by running any parser.
 
-Each docstring shows the arithmetic. They exercise the RB 23/24 framing jump, EB
+Each docstring shows the arithmetic, under the w49 (Dijkstra) ledger rules: a
+transaction's size S is its original block-format length; an EB charges S with no
+overhead and a reference 34 + uint_size(S); an RB body adds 3 + uint_size(n) framing
+bytes; max_tx_size limits S - 1. They exercise the RB framing jumps (24 and 256), EB
 reference limits, the count ceiling, and channel attribution.
 """
 
@@ -10,6 +13,7 @@ from builders import PARAMS, E, H, obs
 from test_model import run
 
 from local_mempool_health.observations import Action, Channel, Identity, Observation
+from local_mempool_health.packing import body_framing, reference_charge
 from local_mempool_health.resources import TxResources
 
 S = 10**9
@@ -67,15 +71,63 @@ def test_rb_framing_jump_at_24_transactions() -> None:
     assert (r.top["count"], r.remaining["count"]) == (23, 0)
 
 
+def test_framing_and_reference_boundaries() -> None:
+    """CBOR heads: a uint/list length below 24 takes 1 byte, below 256 2, below 65536 3,
+    below 2**32 5.
+
+    RB framing 3 + head(n): n=23 -> 4, 24 -> 5, 255 -> 5, 256 -> 6.
+    Reference 34 + head(S): S=23 -> 35, 24 -> 36, 255 -> 36, 256 -> 37, 65535 -> 37,
+    65536 -> 39.
+    """
+    assert [body_framing(n) for n in (0, 23, 24, 255, 256)] == [4, 4, 5, 5, 6]
+    sizes = (23, 24, 255, 256, 65535, 65536)
+    assert [reference_charge(s) for s in sizes] == [35, 36, 36, 37, 37, 39]
+
+
+def test_rb_framing_jump_at_256_transactions() -> None:
+    """255 actual txs of 10 B; two 10 B candidates; max_block_size 2565.
+
+    used = 255*10 + 5 (framing for 24..255) = 2555
+    1st: 256 txs, framing 5 -> 6: 2555 + 10 + 1 = 2566 > 2565 -> joint_capacity
+    2nd: the same -> joint_capacity
+    No additions; remaining = 2565 - 2555 = 10 bytes, but no 10 B transaction fits it.
+    """
+    actual = [tx(i, 10) for i in range(255)]
+    candidates = [tx(1000 + i, 10) for i in range(2)]
+    b = _direct_block(actual, parent_eb=None, params=replace(PARAMS, max_block_size=2565))
+    events = [*anchored(candidates), obs(Action.RB, T0, tuple(m.txid for m in actual), rb=H)]
+    r = run(b, events, {c.txid: c for c in candidates})
+    assert r.additions == dict(count=0, signed_bytes=0, declared_steps=0, declared_memory=0)
+    assert (r.accounting_bytes, r.remaining["signed_bytes"]) == (5, 10)
+    # With one more byte of block, the first candidate fits and the second does not.
+    b = _direct_block(actual, parent_eb=None, params=replace(PARAMS, max_block_size=2566))
+    r = run(b, events, {c.txid: c for c in candidates})
+    assert r.additions == dict(count=1, signed_bytes=10, declared_steps=0, declared_memory=0)
+
+
+def test_max_tx_size_limits_the_mempool_format() -> None:
+    """max_tx_size 1000 limits S - 1: S = 1001 is allowed, S = 1002 is not.
+
+    RB with 1 actual tx of 100 B, max_block_size 10000: both candidates fit by bytes, so
+    only the per-transaction limit decides. additions: the 1001 B candidate alone.
+    """
+    actual = [tx(1, 100)]
+    candidates = [tx(2, 1001), tx(3, 1002)]
+    b = _direct_block(actual, parent_eb=None)
+    events = [*anchored(candidates), obs(Action.RB, T0, (actual[0].txid,), rb=H)]
+    r = run(b, events, {c.txid: c for c in candidates})
+    assert r.additions == dict(count=1, signed_bytes=1001, declared_steps=0, declared_memory=0)
+
+
 def test_certified_closure_reference_limit() -> None:
     """Certified EB with two 200 B members; references size 113 (capacity 113 - 5 = 108).
 
-    charge per tx: 200 + 3 = 203 B; reference: 34 + uint_size(203) = 34 + 2 = 36 B
-    actual: 406 B, 72 reference bytes
-    1st candidate (200 B): 609 B <= 1000, references 108 <= 108 -> selected
+    charge per tx: 200 B (no overhead); reference: 34 + uint_size(200) = 34 + 2 = 36 B
+    actual: 400 B, 72 reference bytes
+    1st candidate (200 B): 600 B <= 1000, references 108 <= 108 -> selected
     2nd candidate: references 144 > 108 -> joint_capacity
-    accounting = 609 - 600 = 9; remaining = 1000 - 609 = 391; 400 + 200 + 391 + 9 = 1000
-    count ceiling (n=3, 600 B): bytes k*(600 + 9) <= 3000 -> 4; references 108*3//108 = 3
+    accounting = 600 - 600 = 0; remaining = 1000 - 600 = 400; 400 + 200 + 400 + 0 = 1000
+    count ceiling (n=3, 600 B): bytes k*600 <= 3000 -> 5; references 108*3//108 = 3
     -> ceiling 3, limited by references, remaining 0
     """
     actual = [tx(1, 200), tx(2, 200)]
@@ -91,10 +143,10 @@ def test_certified_closure_reference_limit() -> None:
     r = run(b, events, {c.txid: c for c in candidates})
     assert r.reference_ns == T0
     assert r.additions["count"] == 1
-    assert (r.accounting_bytes, r.remaining["signed_bytes"]) == (9, 391)
+    assert (r.accounting_bytes, r.remaining["signed_bytes"]) == (0, 400)
     assert r.count_projection is not None
     assert r.count_projection.bounds is not None
-    assert (r.count_projection.bounds["bytes"], r.count_projection.bounds["references"]) == (4, 3)
+    assert (r.count_projection.bounds["bytes"], r.count_projection.bounds["references"]) == (5, 3)
     assert r.count_projection.limiting_dimensions == ("references",)
     assert (r.top["count"], r.remaining["count"]) == (3, 0)
 

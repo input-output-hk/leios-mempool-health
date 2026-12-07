@@ -37,11 +37,16 @@ def _head(major: int, n: int) -> bytes:
 def eb_body_hash(refs: list[tuple[str, int]] | tuple[tuple[str, int], ...]) -> str:
     """Hash of an EB body, which lists its transactions as ``(serialized hash, size)`` pairs.
 
-    The pinned node encodes the list as a *definite CBOR map* in list order, so order and
-    duplicate keys are preserved; it is not a sorted dictionary. Each key is a 32-byte byte
-    string and each value is the shortest Word32 size. Matching this hash proves body
-    identity only, not validity, availability or certification.
+    The body is the ledger's ``EbReferences``: a *definite CBOR map* in the block's own
+    order (an insertion-ordered map, not a sorted dictionary), hashed over its bytes. Each
+    key is a 32-byte byte string and each value the shortest Word32 size. The ledger
+    rejects an empty map and duplicate keys, so they are errors here too. Matching this
+    hash proves body identity only, not validity, availability or certification.
     """
+    if not refs:
+        raise ValueError("Empty EB references")
+    if len({h for h, _ in refs}) != len(refs):
+        raise ValueError("Duplicate EB member")
     parts = [_head(5, len(refs))]
     for txhash, size in refs:
         if not isinstance(txhash, str) or not HASH.fullmatch(txhash):

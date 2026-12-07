@@ -1,13 +1,14 @@
 """Exact transaction resources from db-sync's stored CBOR.
 
-db-sync stores the ledger transaction as the three-element array
-``[body, witnesses, auxiliary data]`` (``0x83``) plus a separate ``valid_contract`` flag.
-The node's *signed* Leios encoding is the four-element array that appends that flag
-(``0x84 ... f5|f4``). Its Blake2b-256 is the serialized hash used on the wire, and its
-length is the signed size that Leios charges.
+On w49 (Dijkstra) db-sync stores a transaction's *original bytes* in the ledger's block
+format, the four-element array ``[body, witnesses, auxiliary data, is_valid]`` (``0x84``),
+with the producer's phase-2 flag last. Those are the bytes an EB names the transaction by:
+its serialized hash is their Blake2b-256 and its size their length (``originalBytesSize``).
+``tx.size`` is the ledger's ``sizeTxF``, the mempool format, which omits the flag and so is
+one byte shorter.
 
-The original bytes are hashed, never a re-encoding: valid non-canonical CBOR re-encodes
-to different bytes.
+The stored bytes are hashed as they are, never re-encoded: valid non-canonical CBOR
+re-encodes to different bytes.
 """
 
 import hashlib
@@ -89,7 +90,7 @@ def from_row(row: dict[str, Any]) -> TxResources:
     if raw is None:
         return base
     raw = bytes(raw)
-    if raw[:1] != b"\x83" or type(row.get("valid_contract")) is not bool:
+    if raw[:1] != b"\x84" or type(row.get("valid_contract")) is not bool:
         raise ValueError("Unqualified Dijkstra CBOR representation")
 
     # read_size=1 stops cbor2 reading ahead, so tell() marks the true end of the body.
@@ -101,13 +102,15 @@ def from_row(row: dict[str, Any]) -> TxResources:
     body_end = stream.tell()
     witnesses: Any = decoder.decode()
     decoder.decode()  # auxiliary data
-    if stream.tell() != len(raw) or len(raw) != row["size"]:
+    flag: Any = decoder.decode()
+    if stream.tell() != len(raw) or len(raw) - 1 != row["size"]:
         raise ValueError("CBOR size/trailing bytes mismatch")
+    if flag is not row["valid_contract"]:
+        raise ValueError("Phase-2 flag disagrees with valid_contract")
 
     ledger_txid = hashlib.blake2b(raw[1:body_end], digest_size=32).hexdigest()
     if ledger_txid != row["txid"]:
         raise LedgerIdentityError(row.get("txid"), raw, ledger_txid)
-    signed = b"\x84" + raw[1:] + (b"\xf5" if row["valid_contract"] else b"\xf4")
 
     # Redeemers (witness key 5) are a list or a map; each ends with its [mem, steps] budget.
     redeemers = witnesses.get(5, {})
@@ -120,9 +123,9 @@ def from_row(row: dict[str, Any]) -> TxResources:
     return replace(
         base,
         body_bytes=body_end - 1,
-        mempool_serialized_bytes=len(raw),
-        signed_bytes=len(signed),
-        serialized_hash=hashlib.blake2b(signed, digest_size=32).hexdigest(),
+        mempool_serialized_bytes=len(raw) - 1,
+        signed_bytes=len(raw),
+        serialized_hash=hashlib.blake2b(raw, digest_size=32).hexdigest(),
         declared_memory=sum(natural(b[0], "declared memory") for b in budgets),
         declared_steps=sum(natural(b[1], "declared steps") for b in budgets),
         inputs=tuple(sorted(bytes(i[0]).hex() + "#" + str(i[1]) for i in inputs)),

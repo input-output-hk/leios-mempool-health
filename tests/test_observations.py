@@ -1,4 +1,5 @@
-"""Parser contracts, ported from B-0054 ``test_contracts.ParseTests``."""
+"""Parser contracts, ported from B-0054 ``test_contracts.ParseTests`` and moved to the
+w49a relay's schema-3 output (``node/patches``)."""
 
 import json
 from typing import Any
@@ -24,6 +25,88 @@ def test_literal_ordered_eb_body_hash() -> None:
     assert eb_body_hash([(P, 250), (H, 248)]) != expected
     with pytest.raises(ValueError, match="Word32"):
         eb_body_hash([(H, 2**32)])
+    # The ledger's EbReferences rejects duplicate keys and an empty map.
+    with pytest.raises(ValueError, match="Duplicate EB member"):
+        eb_body_hash([(H, 248), (H, 248)])
+    with pytest.raises(ValueError, match="Empty EB"):
+        eb_body_hash([])
+
+
+# A real record from the w49a relay (2026-12-07): a one-member EB of 38 bytes,
+# a1 5820 <hash> 19 0644, whose hash the node computed, not this code.
+REAL_EB = dict(
+    ebBytesSize=38,
+    ebHash="aabd6abe4310cb12f400fead1d2d79e8afb26a19ff9be1816904d51c6ef01a69",
+    kind="MsgLeiosBlock",
+    txEncoding="ledger-original-transaction",
+    txReferenceDomain="blake2b-256-serialized-transaction",
+    txReferenceSchema=3,
+    txReferences=[
+        dict(
+            bytes=1604,
+            index=0,
+            serializedTxHash="91b2768fe751571ccfcdf2923d3ee4b76abdb02076c58c8828042b516bfc62ae",
+        )
+    ],
+)
+
+# A real request from the same relay, across the chunk 3/4 boundary.
+REAL_REQUEST = dict(
+    bitmaps=["3:0x000000000000003f", "4:0xf800000000000000"],
+    ebHash="ffff641edb0b85339fde80deb8e1335f496e7e044374f5564d91a509bd06bf4e",
+    ebSlot=322847,
+    kind="MsgLeiosBlockTxsRequest",
+    numTxs=11,
+    txEncoding="ledger-original-transaction",
+    txIndices=list(range(250, 261)),
+    txReferenceDomain="blake2b-256-serialized-transaction",
+    txReferenceSchema=3,
+)
+
+
+def test_real_w49a_eb_hashes_to_the_node_hash() -> None:
+    e = raw("LeiosFetch.Remote.Receive.Block")
+    e["data"] = dict(kind="Recv", msg=REAL_EB)
+    r = parse(e)
+    assert r.eb == REAL_EB["ebHash"]
+    assert r.refs == (("91b2768fe751571ccfcdf2923d3ee4b76abdb02076c58c8828042b516bfc62ae", 1604),)
+
+
+def test_undecodable_eb_is_an_error_not_empty() -> None:
+    msg = {k: v for k, v in REAL_EB.items() if k != "txReferences"}
+    msg["txReferencesError"] = "DecoderFailure"
+    e = raw("LeiosFetch.Remote.Receive.Block")
+    e["data"] = dict(kind="Recv", msg=msg)
+    with pytest.raises(ValueError, match="could not decode"):
+        parse(e)
+
+
+def test_real_w49a_request_positions() -> None:
+    e = raw("LeiosFetch.Remote.Send.BlockTxsRequest")
+    e["data"] = dict(kind="Send", msg=REAL_REQUEST)
+    r = parse(e)
+    assert (r.action, r.eb, r.indices) == (
+        Action.FETCH,
+        REAL_REQUEST["ebHash"],
+        tuple(range(250, 261)),
+    )
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        (dict(txIndices=[*range(250, 260), 262]), "disagree with the bitmaps"),
+        (dict(txIndices=[251, 250]), "ascending"),
+        (dict(txIndices=[]), "Missing requested positions"),
+        (dict(numTxs=12), "count mismatch"),
+        (dict(txReferenceSchema=2), "provenance"),
+    ],
+)
+def test_request_positions_are_checked(change: dict[str, Any], match: str) -> None:
+    e = raw("LeiosFetch.Remote.Send.BlockTxsRequest")
+    e["data"] = dict(kind="Send", msg=dict(REAL_REQUEST, **change))
+    with pytest.raises(ValueError, match=match):
+        parse(e)
 
 
 def test_deployed_detailed_fork_kind() -> None:
@@ -102,16 +185,17 @@ def test_bitmap_literal_msb_order() -> None:
 
 def test_typed_schema_domain_and_position() -> None:
     msg: dict[str, Any] = dict(
-        txReferenceSchema=2,
+        txReferenceSchema=3,
         txReferenceDomain=o.SERIALIZED_DOMAIN,
         txEncoding=o.ENCODING,
         txReferences=[dict(index=0, serializedTxHash=H, bytes=248)],
     )
     assert o.typed_refs(msg, True) == ((H, 248),)
     for key, value in [
-        ("txReferenceSchema", 2.0),
+        ("txReferenceSchema", 3.0),
+        ("txReferenceSchema", 2),  # the prototype's re-encoded domain
         ("txReferenceDomain", "ledger"),
-        ("txEncoding", "legacy"),
+        ("txEncoding", "leios-block-transaction"),
     ]:
         with pytest.raises(ValueError, match="provenance"):
             o.typed_refs(dict(msg, **{key: value}), True)
@@ -127,7 +211,7 @@ def test_reply_has_no_fabricated_eb() -> None:
         msg=dict(
             kind="MsgLeiosBlockTxs",
             numTxs=1,
-            txReferenceSchema=2,
+            txReferenceSchema=3,
             txReferenceDomain=o.SERIALIZED_DOMAIN,
             txEncoding=o.ENCODING,
             txReferences=[dict(serializedTxHash=H, bytes=248)],
@@ -146,10 +230,10 @@ def test_identity_schema_boundary() -> None:
     tx: dict[str, Any] = dict(
         txIdFull=T,
         txIdentity=dict(
-            schema=2,
+            schema=3,
             encoding=o.ENCODING,
             serializedDomain=o.SERIALIZED_DOMAIN,
-            derivation="node-leios-serialization",
+            derivation="mempool-original-bytes",
             ledgerTxId=T,
             status="mapped",
             serializedTxHash=H,
@@ -157,9 +241,15 @@ def test_identity_schema_boundary() -> None:
         ),
     )
     assert o.identity(tx) == o.Identity(T, H, 248)
-    tx["txIdentity"]["ledgerTxId"] = P
-    with pytest.raises(ValueError, match="provenance"):
-        o.identity(tx)
+    for key, value in [
+        ("ledgerTxId", P),
+        ("schema", 2),
+        ("derivation", "node-leios-serialization"),
+        ("encoding", "leios-block-transaction"),
+    ]:
+        bad = dict(tx, txIdentity=dict(tx["txIdentity"], **{key: value}))
+        with pytest.raises(ValueError, match="provenance"):
+            o.identity(bad)
 
 
 def test_manual_requested_vs_invalidated_shape() -> None:
@@ -184,7 +274,7 @@ def test_manual_requested_vs_invalidated_shape() -> None:
         ),
         (
             "BlockFetch.Remote.Receive.Block",
-            dict(kind="Recv", msg=dict(kind="MsgBlock", blockHash=H, txIds=[T])),
+            dict(kind="Recv", msg=dict(kind="MsgBlock", blockHash=H, txIdsFull=[T])),
             Channel.RB_BODY,
         ),
     ],
@@ -196,12 +286,34 @@ def test_body_channels_are_kept(ns: str, data: dict[str, Any], channel: Channel)
     assert (r.txids, r.channel) == ((T,), channel)
 
 
+@pytest.mark.parametrize(
+    ("extra", "match"),
+    [
+        (dict(), "Missing RB transaction ids"),  # stock w49: blockHash and blockSize only
+        (dict(txIds=[T]), "Missing RB transaction ids"),  # the prototype's field
+        (dict(txIdsUnavailable="era-without-ledger-transaction-ids"), "unavailable"),
+    ],
+)
+def test_rb_body_without_full_ids_is_an_error(extra: dict[str, Any], match: str) -> None:
+    e = raw("BlockFetch.Remote.Receive.Block")
+    e["data"] = dict(kind="Recv", msg=dict(kind="MsgBlock", blockHash=H, blockSize=971, **extra))
+    with pytest.raises(ValueError, match=match):
+        parse(e)
+
+
+def test_empty_rb_body_is_kept_as_empty() -> None:
+    e = raw("BlockFetch.Remote.Receive.Block")
+    e["data"] = dict(kind="Recv", msg=dict(kind="MsgBlock", blockHash=H, txIdsFull=[]))
+    r = parse(e)
+    assert (r.action, r.rb, r.txids) == (Action.RB, H, ())
+
+
 def test_eb_membership_must_hash_to_its_identity() -> None:
     refs = [dict(index=0, serializedTxHash=H, bytes=248)]
     msg = dict(
         kind="MsgLeiosBlock",
         ebHash=eb_body_hash([(H, 248)]),
-        txReferenceSchema=2,
+        txReferenceSchema=3,
         txReferenceDomain=o.SERIALIZED_DOMAIN,
         txEncoding=o.ENCODING,
         txReferences=refs,

@@ -1,0 +1,251 @@
+diff --git a/cardano-node/cardano-node.cabal b/cardano-node/cardano-node.cabal
+index 44ac696..738fe9b 100644
+--- a/cardano-node/cardano-node.cabal
++++ b/cardano-node/cardano-node.cabal
+@@ -100,6 +100,7 @@ library
+                         Cardano.Node.Testnet.Paths
+                         Cardano.Node.TraceConstraints
+                         Cardano.Node.Tracing
++                        Cardano.Node.Tracing.BlockTxIds
+                         Cardano.Node.Tracing.API
+                         Cardano.Node.Tracing.Tracers.Consensus
+                         Cardano.Node.Tracing.Configured
+diff --git a/cardano-node/docs/transaction-logging.md b/cardano-node/docs/transaction-logging.md
+index bdd5187..2fb897f 100644
+--- a/cardano-node/docs/transaction-logging.md
++++ b/cardano-node/docs/transaction-logging.md
+@@ -72,6 +72,7 @@ This reads a memoized hash and byte length, with no additional transaction decod
+ | Peer wire `ReplyTxIds`, `RequestTxs`, `ReplyTxs` | Add ordered `txIdsFull` arrays. Configured transaction replies also report `numTxs`; suppression replaces the textual `txs` dump with `txBodyOmitted: true`. |
+ | `TxSubmission.TxOutbound` requests/replies | Add full ID arrays; suppress reply dumps before constructing their textual representation. Configured replies also report `numTxs`. |
+ | `TxSubmission.TxInbound` collected/requested/admitted/rejected lists | Add full ID arrays, retaining existing counts, durations, and legacy fields. |
++| `BlockFetch.Remote.Send/Receive.Block` (decoded `MsgBlock`) | Add `txIdsFull`: the full ledger IDs of the block's top-level transactions, in block order. A block of an era without ledger transaction IDs (Byron) gets `txIdsUnavailable` instead, never an empty array. Upstream's `blockHash` and `blockSize` are unchanged. The Leios prototype's stock formatter listed these IDs as `txIds`; `leios-main` dropped that field with consensus's `HasTxs`, so the node keeps its own `HasBlockTxIds`. |
+ 
+ Full identifiers are lowercase hexadecimal representations of the ledger transaction ID, not a search through rendered transaction text. Batch order and repeated identifiers are preserved. A transaction ID identifies a body, not a submission occurrence; retries, re-admissions, and rollbacks still require occurrence-aware analysis.
+ 
+@@ -109,7 +110,7 @@ New fields are additive and opt-in. Consumers with strict schemas may still need
+ 
+ Suppression prevents construction of the supported transaction dumps, including their witnesses and script data. Human output for adapted events falls back to the configured machine object, avoiding a second legacy renderer that might expose the dump. Rejection diagnostics retain their existing detail-level behavior. **This is not a privacy-redaction guarantee:** errors and other diagnostics can contain transaction-related values.
+ 
+-This implementation does not transform every diagnostic that could mention a transaction. Shared transaction-state snapshots, transaction-logic debugging, arbitrary error text, block-fetch formatting, local transaction-monitor traces, and Leios traces other than the opt-in fetch references are not changed. Operators requiring a broader suppression guarantee must review those paths and their namespace configuration separately. The policy does not remove data from already archived logs.
++This implementation does not transform every diagnostic that could mention a transaction. Shared transaction-state snapshots, transaction-logic debugging, arbitrary error text, serialized block-fetch formatting, local transaction-monitor traces, and Leios traces other than the opt-in fetch references are not changed. Operators requiring a broader suppression guarantee must review those paths and their namespace configuration separately. The policy does not remove data from already archived logs.
+ 
+ Distinguish the decoded and serialized block-fetch instances. The decoded `BlockFetch.Remote` message has no body-rendering `forHuman` override; its send/receive and peer envelopes add small human text. The separate `BlockFetch.Remote.Serialised` instance renders serialized bytes, including in its machine object. Enabling that namespace changes the cost and content materially. A collector configured for machine output does not by itself prevent the node's forwarder from evaluating and transporting human text. Reference-enabled LeiosFetch and body-suppressed transaction adapters explicitly return empty human text, avoiding their legacy human renderer. These are source-path distinctions, not a sustained-load performance guarantee.
+ 
+diff --git a/cardano-node/src/Cardano/Node/TraceConstraints.hs b/cardano-node/src/Cardano/Node/TraceConstraints.hs
+index f210f8f..6342881 100644
+--- a/cardano-node/src/Cardano/Node/TraceConstraints.hs
++++ b/cardano-node/src/Cardano/Node/TraceConstraints.hs
+@@ -11,6 +11,7 @@ import           Cardano.Ledger.Credential
+ import           Cardano.Ledger.Keys
+ import           Cardano.Logging (LogFormatting)
+ import           Cardano.Node.Queries (HasKESMetricsData (..), LedgerQueries)
++import           Cardano.Node.Tracing.BlockTxIds (HasBlockTxIds)
+ import           Cardano.Protocol.Crypto (StandardCrypto)
+ import           Ouroboros.Consensus.Block (BlockProtocol, CannotForge, ForgeStateUpdateError,
+                    GetHeader, HasHeader, Header, HeaderHash)
+@@ -43,6 +44,7 @@ type TraceConstraints blk =
+     , RunNode blk
+     , HasIssuer blk
+     , HasLeiosAnnouncement blk
++    , HasBlockTxIds blk
+ 
+     , ToJSON (HeaderHash blk)
+ 
+diff --git a/cardano-node/src/Cardano/Node/Tracing/BlockTxIds.hs b/cardano-node/src/Cardano/Node/Tracing/BlockTxIds.hs
+new file mode 100644
+index 0000000..c131310
+--- /dev/null
++++ b/cardano-node/src/Cardano/Node/Tracing/BlockTxIds.hs
+@@ -0,0 +1,60 @@
++{-# LANGUAGE FlexibleContexts #-}
++{-# LANGUAGE FlexibleInstances #-}
++{-# LANGUAGE ScopedTypeVariables #-}
++{-# LANGUAGE TypeApplications #-}
++{-# LANGUAGE UndecidableInstances #-}
++
++-- | The ledger transaction IDs of a decoded block, for opt-in BlockFetch
++-- logging (local-mempool-health, w49 port).
++--
++-- Up to the Leios prototype (w47) consensus offered @HasTxs@, and the stock
++-- BlockFetch formatter listed a received block's transaction IDs. On
++-- @leios-main@ that class moved to consensus's test libraries and the field
++-- went with it, so the node keeps its own, narrow version here.
++module Cardano.Node.Tracing.BlockTxIds
++  ( HasBlockTxIds (..)
++  ) where
++
++import qualified Cardano.Crypto.Hash.Class as Crypto
++import qualified Cardano.Ledger.Block as L
++import           Cardano.Ledger.Core (txIdTx, txSeqBlockBodyL)
++import           Cardano.Ledger.Hashes (extractHash)
++import           Cardano.Ledger.TxIn (TxId (..))
++import           Ouroboros.Consensus.Byron.Ledger.Block (ByronBlock)
++import           Ouroboros.Consensus.HardFork.Combinator (HardForkBlock (..), OneEraBlock (..))
++import           Ouroboros.Consensus.Shelley.Eras (ShelleyBasedEra)
++import           Ouroboros.Consensus.Shelley.Ledger.Block (ShelleyBlock (..))
++
++import           Data.Foldable (toList)
++import           Data.Proxy (Proxy (..))
++import           Data.SOP.BasicFunctors (K (..), unI)
++import           Data.SOP.Constraint (All)
++import           Data.SOP.Strict (hcmap, hcollapse)
++import           Data.Text (Text)
++import           Lens.Micro ((^.))
++
++class HasBlockTxIds blk where
++  -- | The full ledger IDs of the block's top-level transactions, in block
++  -- order, rendered as lowercase hex. 'Nothing' for an era whose transactions
++  -- this does not name (Byron), so a consumer never reads an empty list for
++  -- an unknown one.
++  blockTxIds :: blk -> Maybe [Text]
++
++instance HasBlockTxIds ByronBlock where
++  blockTxIds _ = Nothing
++
++instance ShelleyBasedEra era => HasBlockTxIds (ShelleyBlock proto era) where
++  blockTxIds =
++    Just
++      . map (Crypto.hashToTextAsHex . extractHash . unTxId . txIdTx)
++      . toList
++      . (^. txSeqBlockBodyL)
++      . L.blockBody
++      . shelleyBlockRaw
++
++instance All HasBlockTxIds xs => HasBlockTxIds (HardForkBlock xs) where
++  blockTxIds =
++    hcollapse
++      . hcmap (Proxy @HasBlockTxIds) (K . blockTxIds . unI)
++      . getOneEraBlock
++      . getHardForkBlock
+diff --git a/cardano-node/src/Cardano/Node/Tracing/Tracers.hs b/cardano-node/src/Cardano/Node/Tracing/Tracers.hs
+index 859afae..c96c0a2 100644
+--- a/cardano-node/src/Cardano/Node/Tracing/Tracers.hs
++++ b/cardano-node/src/Cardano/Node/Tracing/Tracers.hs
+@@ -41,7 +41,8 @@ import           Cardano.Node.Tracing.Tracers.LeiosKernel (LeiosKernelMetrics (.
+                    leiosKernelFromForge, leiosKernelFromVoteState, leiosKernelFromVoting,
+                    leiosPeerFromFetchServer, leiosPeerFromNotifyClient)
+ import           Cardano.Node.Tracing.Tracers.NodeToClient ()
+-import           Cardano.Node.Tracing.Tracers.NodeToNode (formatLeiosFetchWith)
++import           Cardano.Node.Tracing.BlockTxIds (HasBlockTxIds (..))
++import           Cardano.Node.Tracing.Tracers.NodeToNode (formatBlockFetchWith, formatLeiosFetchWith)
+ import           Cardano.Node.Tracing.Tracers.NodeVersion (getNodeVersion)
+ import           Cardano.Node.Tracing.Tracers.Rpc ()
+ import           Cardano.Node.Tracing.Tracers.Shutdown ()
+@@ -701,7 +702,8 @@ mkNodeToNodeTracers leiosOptions txOptions configReflection trBase trForward mbT
+       , NtN.tChainSyncSerialisedTracer = mkTracer $
+           traceWith chainSyncSerialisedTr
+       , NtN.tBlockFetchTracer = mkTracer $
+-          traceWith blockFetchTr
++          traceWith blockFetchTr . ConfiguredTrace False
++            (formatPeerWith $ formatSendRecvWith $ formatBlockFetchWith txOptions blockTxIds)
+       , NtN.tBlockFetchSerialisedTracer = mkTracer $
+           traceWith blockFetchSerialisedTr
+       , NtN.tTxSubmission2Tracer = mkTracer $
+diff --git a/cardano-node/src/Cardano/Node/Tracing/Tracers/NodeToNode.hs b/cardano-node/src/Cardano/Node/Tracing/Tracers/NodeToNode.hs
+index 2b17d72..65f9602 100644
+--- a/cardano-node/src/Cardano/Node/Tracing/Tracers/NodeToNode.hs
++++ b/cardano-node/src/Cardano/Node/Tracing/Tracers/NodeToNode.hs
+@@ -10,6 +10,7 @@
+ 
+ module Cardano.Node.Tracing.Tracers.NodeToNode
+    ( formatLeiosFetchWith
++   , formatBlockFetchWith
+    ) where
+ 
+ import           Cardano.Crypto.Hash (hashToStringAsHex)
+@@ -510,3 +511,24 @@ formatLeiosFetchWith opts dtal event@(AnyMessageAndAgency _ msg)
+ 
+     metadata :: Aeson.Object
+     metadata = leiosReferenceMetadata
++
++--------------------------------------------------------------------------------
++-- BlockFetch: opt-in transaction IDs of received blocks (local-mempool-health)
++--------------------------------------------------------------------------------
++
++-- | Add the full ledger IDs of a received block's transactions to the upstream
++-- BlockFetch object, under the transaction-logging option 'fullTxIds'. The
++-- Leios prototype's stock formatter listed them (@txIds@); @leios-main@ dropped
++-- the field. Every other message, and every message with the option off, is
++-- upstream's output unchanged.
++formatBlockFetchWith
++  :: LogFormatting (AnyMessage (BlockFetch blk (Point blk)))
++  => TransactionLogOptions
++  -> (blk -> Maybe [Text.Text])
++  -> DetailLevel
++  -> AnyMessage (BlockFetch blk (Point blk))
++  -> Aeson.Object
++formatBlockFetchWith opts ids dtal event@(AnyMessageAndAgency _ msg) =
++  forMachine dtal event <> case msg of
++    MsgBlock blk -> blockTxIdsField opts (ids blk)
++    _ -> mempty
+diff --git a/cardano-node/src/Cardano/Node/Tracing/TransactionLogging.hs b/cardano-node/src/Cardano/Node/Tracing/TransactionLogging.hs
+index bc65181..ecff8f4 100644
+--- a/cardano-node/src/Cardano/Node/Tracing/TransactionLogging.hs
++++ b/cardano-node/src/Cardano/Node/Tracing/TransactionLogging.hs
+@@ -9,6 +9,7 @@ module Cardano.Node.Tracing.TransactionLogging
+   , parseTransactionLogOptions
+   , transactionObject
+   , fullTxIdsField
++  , blockTxIdsField
+   , transactionPayloadField
+   , LeiosReferenceLogOptions (..)
+   , defaultLeiosReferenceLogOptions
+@@ -171,6 +172,18 @@ fullTxIdsField opts key ids
+   | fullTxIds opts = KeyMap.singleton key (toJSON ids)
+   | otherwise = mempty
+ 
++-- | The transaction IDs of a block received over BlockFetch (@MsgBlock@),
++-- under 'fullTxIds', as @txIdsFull@ in block order. A block whose era has no
++-- ledger transaction IDs to give gets @txIdsUnavailable@, never an empty
++-- list. Disabled output does not evaluate the IDs.
++blockTxIdsField :: TransactionLogOptions -> Maybe [Text] -> Object
++blockTxIdsField opts ids
++  | not (fullTxIds opts) = mempty
++  | otherwise = case ids of
++      Just txids -> KeyMap.singleton "txIdsFull" (toJSON txids)
++      Nothing -> KeyMap.singleton "txIdsUnavailable"
++        (String "era-without-ledger-transaction-ids")
++
+ -- | Payloads in peer traces are also lazy. Do not evaluate 'show txs' when
+ -- suppression is selected. Counts and identity fields are supplied separately.
+ transactionPayloadField :: TransactionLogOptions -> Key.Key -> Text -> Object
+diff --git a/cardano-node/test/Test/Cardano/Tracing/NewTracing/TransactionLogging.hs b/cardano-node/test/Test/Cardano/Tracing/NewTracing/TransactionLogging.hs
+index 4357eb6..f77eb83 100644
+--- a/cardano-node/test/Test/Cardano/Tracing/NewTracing/TransactionLogging.hs
++++ b/cardano-node/test/Test/Cardano/Tracing/NewTracing/TransactionLogging.hs
+@@ -7,7 +7,7 @@ import           Cardano.Protocol.Crypto (StandardCrypto)
+ import           Cardano.Node.Tracing.Configured
+ import           Cardano.Node.Tracing.TransactionLogging
+ import           Cardano.Node.Tracing.Tracers.TransactionSubmission
+-import           Cardano.Node.Tracing.Tracers.NodeToNode (formatLeiosFetchWith)
++import           Cardano.Node.Tracing.Tracers.NodeToNode (formatBlockFetchWith, formatLeiosFetchWith)
+ import           Control.Monad (forM_)
+ import           Data.Aeson (Value (..), encode, toJSON, object, (.=))
+ import qualified Data.Aeson.KeyMap as KeyMap
+@@ -137,6 +137,26 @@ tests = checkParallel $ Group "transaction logging integration"
+             if enabled then forHuman wrapped === "" else do
+               encode (forMachine detail wrapped) === encode (forMachine detail wire)
+               forHuman wrapped === forHuman wire)
++  , ("block transaction IDs are opt-in, ordered, and never an empty list for an unknown era", withTests 1 $ property $ do
++      let ids = Just [hashB, hashA, hashB]
++      -- Off, or with body suppression alone: nothing added, and the IDs are not evaluated.
++      blockTxIdsField defaultTransactionLogOptions (error "IDs evaluated") === mempty
++      blockTxIdsField (TransactionLogOptions False True) (error "IDs evaluated") === mempty
++      forM_ [TransactionLogOptions True False, compact] $ \opts -> do
++        blockTxIdsField opts ids === KeyMap.singleton "txIdsFull" (toJSON [hashB, hashA, hashB])
++        blockTxIdsField opts (Just []) === KeyMap.singleton "txIdsFull" (toJSON ([] :: [Text]))
++        blockTxIdsField opts Nothing ===
++          KeyMap.singleton "txIdsUnavailable" (String "era-without-ledger-transaction-ids"))
++  , ("block fetch messages without a block keep upstream output", withTests 1 $ property $ do
++      let events :: [AnyMessage (BF.BlockFetch (CardanoBlock StandardCrypto) (Point (CardanoBlock StandardCrypto)))]
++          events = [ AnyMessageAndAgency BF.SingBFBusy BF.MsgStartBatch
++                   , AnyMessageAndAgency BF.SingBFStreaming BF.MsgBatchDone
++                   , AnyMessageAndAgency BF.SingBFBusy BF.MsgNoBlocks
++                   , AnyMessageAndAgency BF.SingBFIdle BF.MsgClientDone ]
++      forM_ events $ \event -> forM_ [defaultTransactionLogOptions, compact] $ \opts ->
++        forM_ [DMinimal, DNormal, DDetailed, DMaximum] $ \detail ->
++          encode (formatBlockFetchWith opts (error "IDs evaluated") detail event) ===
++            encode (forMachine detail event))
+   , ("decoded block human rendering does not force the block body", withTests 1 $ property $ do
+       let event :: AnyMessage (BF.BlockFetch (CardanoBlock StandardCrypto) (Point (CardanoBlock StandardCrypto)))
+           event = AnyMessageAndAgency BF.SingBFStreaming (BF.MsgBlock (error "decoded block body forced"))
