@@ -1,3 +1,3 @@
 356a38452e428eff5139cc3881788133e90b604e71d0aa9e47ae8e1a90278dbf  patches/0002-logging-policy-and-adapter.patch
-104e3b534c601da84e06245b8853360b7e5ca3659ce6ca31335ad2a3304bb4f3  patches/0003-logging-event-formatters.patch
+a75e9c4d8722d135963d3a3367378193f71eb5530086938ce766770508d82624  patches/0003-logging-event-formatters.patch
 acdd10bf73fe8751a82b274b02cfde5ffef3faa54d82542504a3dd51972083fd  patches/0004-logging-dispatcher-tests-and-docs.patch

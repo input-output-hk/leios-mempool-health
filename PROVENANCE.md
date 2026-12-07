@@ -24,6 +24,7 @@ Added on 2026-11-26 and 2026-12-04, as shallow single-commit clones directly und
 | `cardano-node-w49a-verify` (worktree of the above, added 2026-12-07) | same | `e03416909feecf583004640c7b914b40f780f95c` (fetched at depth 1) | 2026-12-04 | **dirty**: `node/apply.sh` applied (w49a pins) |
 | `ouroboros-consensus-w49` | github.com/IntersectMBO/ouroboros-consensus | `d6856cd1ef9bf303cd73798f5aff6032f555c5d6` (w49; w49a's `9a86feeb` adds one commit to `Shelley/Ledger/Query.hs`) | 2026-12-04 | clean |
 | `ouroboros-network-w49` | github.com/IntersectMBO/ouroboros-network | `7732e7ec55aebe14248b4958fd58050a7d723d71` | 2026-12-03 | clean |
+| `cardano-node-w49a-build` (full standalone clone for the host build, added 2026-12-07) | github.com/IntersectMBO/cardano-node | `e03416909feecf583004640c7b914b40f780f95c` (detached) | 2026-12-04 | **dirty**: `node/apply.sh` applied, all changes staged (`git add -A`), nothing committed |
 | `cardano-ledger-w49` (blobless clone, added 2026-12-07) | github.com/IntersectMBO/cardano-ledger | `7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f` | 2026-12-04 | clean |
 
 ## Node, db-sync and network pins (2026-11-25 review; from code, not yet built)
@@ -51,7 +52,7 @@ Brian switched the baseline to **`rc-2026w49`** on 2026-12-04. It requires a res
 | cardano-cli | `d024db5cfb142d60a4a6229a3c1a15c2f5319339` (w49: `c4e6e3c0`) | `cabal.project` at `e0341690` |
 | Release binaries | `cardano-node-leios-{x86_64,aarch64}-linux.tar.gz`, `aarch64-darwin`, each with a `.sha256` file | release assets, not downloaded |
 | Network configuration | `https://book.play.dev.cardano.org/environments-pre/leios/` (node, tracer, db-sync, submit-api configs, topology, peer snapshot, geneses). Read on 2026-12-07: `ConsensusMode: PraosMode`, `LeiosFetch.Remote` at `Notice` | Operations Book; also `testnet/pin-config.sh` in ouroboros-leios |
-| Trace-formatter patches | Ported to w49 from B-0055 node patches 0002–0004 (arc-leios-ha `f8de6f69`), in [`node/patches/`](node/patches/). They apply to `e0341690` (and `2d43d1c5`) but are **not compiled or runtime-qualified** | [node/README.md](node/README.md) |
+| Trace-formatter patches | Ported to w49 from B-0055 node patches 0002–0004 (arc-leios-ha `f8de6f69`), in [`node/patches/`](node/patches/). They apply to `e0341690` (and `2d43d1c5`) and build and pass their tests via `nix build .#node-verify` (2026-12-07). They are **not runtime-qualified** | [node/README.md](node/README.md) |
 | db-sync for w49 | **not yet identified**. The release flake pins none, and the book gives a db-sync config but no version | — |
 
 Superseded baseline `rc-2026w47` (2026-11-25 to 2026-12-04): ouroboros-leios `f2887265`, cardano-node `b9c1dbea` (`leios-prototype`), consensus `d91b3557`, network `2f1c154f`. B-0055's patches applied unchanged to it.

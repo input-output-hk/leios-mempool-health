@@ -1,18 +1,44 @@
 {
-  description = "leios-mempool-health: development shell for reviewing and packaging the local-mempool diagnostic";
+  description = "leios-mempool-health: development shell, and the patched relay node with its tests, for the local-mempool diagnostic";
+
+  # The patched node reuses upstream's haskell.nix project; without the IOG
+  # cache its dependencies (and GHC) would be compiled from source.
+  nixConfig = {
+    extra-substituters = [ "https://cache.iog.io" ];
+    extra-trusted-public-keys = [ "hydra.iohk.io:f/Ea+s+dFdN+3Y/G+FDgSq+a5NEWhJGzdjvKNGv0/EQ=" ];
+  };
 
   inputs = {
     # Stable channel. flake.lock (generated on the host by gen-dev-env.sh) pins the exact revision.
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
     flake-utils.url = "github:numtide/flake-utils";
+
+    # The relay node the transaction-logging patches (node/patches) apply to:
+    # the cardano-node commit pinned by ouroboros-leios rc-2026w49a (branch
+    # leios-main). Keep it equal to CARDANO_NODE_SHA in node/pins.env (asserted
+    # in nix/patched-node.nix). Deliberately no `follows`: upstream's own
+    # nixpkgs and haskell.nix are what cache.iog.io has built.
+    cardano-node.url = "github:IntersectMBO/cardano-node/e03416909feecf583004640c7b914b40f780f95c";
   };
 
   outputs =
-    { nixpkgs, flake-utils, ... }:
+    {
+      nixpkgs,
+      flake-utils,
+      cardano-node,
+      ...
+    }:
     flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" ] (
       system:
       let
         pkgs = import nixpkgs { inherit system; };
+
+        # Patched relay node, tracer and test-suite runs (built on the host only).
+        node = pkgs.callPackage ./nix/patched-node.nix {
+          inherit cardano-node system;
+          patchDir = ./node/patches;
+          pinsEnv = ./node/pins.env;
+        };
 
         python = pkgs.python3.withPackages (
           ps: with ps; [
@@ -36,6 +62,25 @@
         );
       in
       {
+        # `nix build .#node-verify -L` builds the patched node and tracer and runs
+        # both transaction-logging test suites; the others are its parts.
+        packages = {
+          inherit (node)
+            cardano-node
+            cardano-tracer
+            transaction-logging-test
+            transaction-logging-integration
+            node-verify
+            ;
+          cardano-node-src = node.src;
+          default = node.node-verify;
+        };
+
+        # `nix flake check -L` runs the same on the host's system.
+        checks = {
+          inherit (node) cardano-node transaction-logging-test transaction-logging-integration;
+        };
+
         devShells.default = pkgs.mkShell {
           packages = with pkgs; [
             python

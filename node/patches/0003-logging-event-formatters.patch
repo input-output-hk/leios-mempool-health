@@ -1,9 +1,9 @@
 diff --git a/cardano-node/src/Cardano/Node/Tracing/Tracers/Consensus.hs b/cardano-node/src/Cardano/Node/Tracing/Tracers/Consensus.hs
 new file mode 100644
-index 0000000..584f83a
+index 0000000..8b1c77c
 --- /dev/null
 +++ b/cardano-node/src/Cardano/Node/Tracing/Tracers/Consensus.hs
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,116 @@
 +{-# LANGUAGE FlexibleContexts #-}
 +{-# LANGUAGE MagicHash #-}
 +{-# LANGUAGE TypeFamilies #-}
@@ -31,7 +31,6 @@ index 0000000..584f83a
 +  :: ( LogFormatting (ApplyTxErr blk)
 +  , LogFormatting (GenTx blk)
 +  , HasTxId (GenTx blk)
-+  , Show (GenTxId blk)
 +  , ConvertTxId blk
 +  , LedgerSupportsMempool blk
 +  , ConvertRawHash blk
@@ -49,7 +48,7 @@ index 0000000..584f83a
 +-- received with a different encoding is a separate serialized variant.
 +formatMempoolWithIdentities
 +  :: ( LogFormatting (ApplyTxErr blk), LogFormatting (GenTx blk)
-+     , HasTxId (GenTx blk), Show (GenTxId blk), ConvertTxId blk
++     , HasTxId (GenTx blk), ConvertTxId blk
 +     , LedgerSupportsMempool blk, ConvertRawHash blk
 +     )
 +  => TransactionIdentityLogOptions -> TransactionLogOptions
@@ -68,7 +67,6 @@ index 0000000..584f83a
 +formatMempoolUsing
 +  :: ( LogFormatting (ApplyTxErr blk)
 +     , LogFormatting (GenTx blk)
-+     , Show (GenTxId blk)
 +     , ConvertTxId blk
 +     , LedgerSupportsMempool blk
 +     , ConvertRawHash blk
@@ -123,7 +121,7 @@ index 0000000..584f83a
 +byteArrayLength :: ByteArray -> Int
 +byteArrayLength (ByteArray bytes) = I# (sizeofByteArray# bytes)
 diff --git a/cardano-node/src/Cardano/Node/Tracing/Tracers/NodeToNode.hs b/cardano-node/src/Cardano/Node/Tracing/Tracers/NodeToNode.hs
-index 9e70a8e..0f027b5 100644
+index 9e70a8e..2b17d72 100644
 --- a/cardano-node/src/Cardano/Node/Tracing/Tracers/NodeToNode.hs
 +++ b/cardano-node/src/Cardano/Node/Tracing/Tracers/NodeToNode.hs
 @@ -9,10 +9,18 @@
@@ -180,9 +178,9 @@ index 9e70a8e..0f027b5 100644
 +  -> DetailLevel
 +  -> AnyMessage (LF.LeiosFetch LeiosPoint (Serialised EndorserBlock) LeiosTx)
 +  -> Aeson.Object
-+formatLeiosFetchWith opts detail event@(AnyMessageAndAgency _ msg)
-+  | not (includeTxReferences opts) = forMachine detail event
-+  | otherwise = forMachine detail event <> case msg of
++formatLeiosFetchWith opts dtal event@(AnyMessageAndAgency _ msg)
++  | not (includeTxReferences opts) = forMachine dtal event
++  | otherwise = forMachine dtal event <> case msg of
 +      LF.MsgLeiosBlock eb -> metadata <>
 +        case deserialiseEndorserBlock (Proxy @DijkstraEra) eb of
 +          Left err -> "txReferencesError" .= String (pack (show err))

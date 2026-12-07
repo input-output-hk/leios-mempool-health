@@ -42,7 +42,17 @@ The diagnostic needs opt-in transaction-logging patches; stock node logging is n
   - a test that request indices round-trip across chunk boundaries;
   - duplicate EB members are no longer tested, since a map cannot hold them.
 
-## Applying
+## Building and testing (host)
+
+The repository flake builds the patched node from the flake input `cardano-node` (pinned to the same commit as `pins.env`) by applying `node/patches/` inside Nix. It needs no checkout:
+
+```sh
+nix build .#node-verify -L --accept-flake-config
+```
+
+`node-verify` builds the patched `cardano-node` and `cardano-tracer`, and runs the `transaction-logging-test` and `transaction-logging-integration` suites; a failing test fails the build. The parts are also targets of their own (`.#cardano-node`, `.#cardano-tracer`, `.#transaction-logging-test`, `.#transaction-logging-integration`, `.#cardano-node-src` for the patched source), and `nix flake check -L` runs the same on the host's system. `--accept-flake-config` enables `cache.iog.io` (from the flake's `nixConfig`), without which GHC and the dependencies are compiled from source.
+
+## Applying to a checkout by hand
 
 ```sh
 git clone https://github.com/IntersectMBO/cardano-node.git
@@ -52,11 +62,10 @@ sh node/apply.sh cardano-node
 
 The script checks the patch checksums and the checkout's commit, and refuses a dirty tree. Every patch has to apply before anything changes.
 
-## Status (2026-12-04)
+## Status (2026-12-07)
 
 - **Applies:** `apply.sh` applies all three patches to a fresh `2d43d1c5` worktree, and the result is identical to the port tree. On 2026-12-07 they also applied unchanged to a fresh `e0341690` (w49a) worktree, whose result differs from the w49 tree only in upstream's `cabal.project`.
-- **Not compiled.** This container has no GHC. The build uses `-Werror -Wall -Wunused-packages`, so unused imports or dependencies will fail it.
-  - Run on the host: `nix build .#cardano-node`, then `cabal test cardano-node:transaction-logging-test` and `cabal test cardano-node:transaction-logging-integration`.
+- **Builds and passes its tests on the host (2026-12-07, `nix build .#node-verify`):** `transaction-logging-test` passed 64 of 64 checks, and `transaction-logging-integration` 16 of 16. `cardano-node` reports gitrev `e0341690`, and `cardano-tracer` builds. The first attempt failed on four `-Werror` errors in 0003, now fixed: `detail` shadowed `Cardano.Logging.detail` in `formatLeiosFetchWith`, and `Show (GenTxId blk)` was a redundant constraint on the three mempool formatters. GHC isn't available in this container, so build only on the host.
   - The integration test asserts that `endorserBlockReferences` keeps the order the block was built in. Checked against the source on 2026-12-07, this holds. At ledger `7e72138b`, `EbReferences` wraps a `Data.SimpleOMap.Strict.OMap`, an insertion-ordered map. `decodeOMap` keeps wire order and fails on duplicate keys, and `endorserBlockReferences` reads it via `IsList.toList`, which keeps that order. So `index` is the position on the wire. The Dijkstra decoder also rejects an empty reference map ("Empty EbReferences are not allowed"), so an empty EB is logged as `txReferencesError`.
 - **Not runtime-qualified.** After a build, run the node against the respun `musashi` network, capture output through `cardano-tracer`, and then requalify the parser.
 - **The parser has not been updated for schema 3 or `txIndices`.** `observations.py` still expects the w47 output: schema 2, `leios-block-transaction`, and dense `(chunk, word)` bitmaps. That is deliberately left for after the model questions in [docs/discussion/w49-model-changes.md](../docs/discussion/w49-model-changes.md).
