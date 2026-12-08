@@ -10,6 +10,14 @@ index 44ac696..738fe9b 100644
                          Cardano.Node.Tracing.API
                          Cardano.Node.Tracing.Tracers.Consensus
                          Cardano.Node.Tracing.Configured
+@@ -187,6 +188,7 @@ library
+                       , stm <2.5.2 || >=2.5.3
+                       , sop-core
+                       , sop-extras
++                      , strict-sop-core
+                       , text >= 2.0
+                       , time
+                       , trace-dispatcher ^>= 2.13.0
 diff --git a/cardano-node/docs/transaction-logging.md b/cardano-node/docs/transaction-logging.md
 index bdd5187..2fb897f 100644
 --- a/cardano-node/docs/transaction-logging.md

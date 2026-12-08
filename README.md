@@ -23,7 +23,7 @@ bash deploy/play.sh DATA/logs DATA/www
 podman pod stop --time 300 lmh-relay
 ```
 
-Then open <http://127.0.0.1:8080/> (or `DATA/www/index.html`). Each UTC hour appears about 45 minutes after it ends, as `hours/<hour>.png` with its data in `hours/<hour>.json`; `latest.png` is the newest and `status.json` reports ingest and errors.
+Then open <http://127.0.0.1:18731/> (or `DATA/www/index.html`). Each UTC hour appears about 45 minutes after it ends, as `hours/<hour>.png` with its data in `hours/<hour>.json`; `latest.png` is the newest and `status.json` reports ingest and errors.
 
 **Expect** the node and db-sync to need hours to sync, and the relay to need **12 hours or more of uptime** before its peers send it transactions; hours before that are not representative. Hours are labeled `partial` when some blocks lack a local receipt, a qualified mempool reconstruction or resources; unknown values are drawn as unavailable, never as zero.
 

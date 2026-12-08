@@ -50,7 +50,7 @@ from .observations import (
 from .stock import Resident, StockSnapshot, StockState
 
 SCHEMA = "lmh"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 PREFIX_BYTES = 4096
 MAX_LINE = 8 * 2**20
 CHUNK_BYTES = 16 * 2**20
@@ -72,7 +72,7 @@ CREATE TABLE IF NOT EXISTS lmh.identity_pair (
   hash text PRIMARY KEY, txid text NOT NULL, size int NOT NULL);
 CREATE INDEX IF NOT EXISTS identity_pair_txid ON lmh.identity_pair (txid);
 CREATE TABLE IF NOT EXISTS lmh.rb_receipt (
-  rb text, ns bigint, txids text[], PRIMARY KEY (rb, ns, txids));
+  rb text, ns bigint, txids text[] NOT NULL, digest bytea, PRIMARY KEY (rb, ns, digest));
 CREATE TABLE IF NOT EXISTS lmh.eb_receipt (
   eb text PRIMARY KEY, ns bigint NOT NULL, refs jsonb NOT NULL, length int NOT NULL);
 CREATE TABLE IF NOT EXISTS lmh.fetch (
@@ -80,7 +80,7 @@ CREATE TABLE IF NOT EXISTS lmh.fetch (
   PRIMARY KEY (source, offset_bytes));
 CREATE INDEX IF NOT EXISTS fetch_eb ON lmh.fetch (eb);
 CREATE TABLE IF NOT EXISTS lmh.adoption (
-  hash text, ns bigint, value jsonb, PRIMARY KEY (hash, ns, value));
+  hash text, ns bigint, value jsonb NOT NULL, digest bytea, PRIMARY KEY (hash, ns, digest));
 CREATE TABLE IF NOT EXISTS lmh.mutation (
   ns bigint, source text, offset_bytes bigint, value jsonb NOT NULL,
   PRIMARY KEY (ns, source, offset_bytes));
@@ -100,6 +100,24 @@ CREATE TABLE IF NOT EXISTS lmh.hour (
 """
 
 
+# Large values are deduplicated by a digest, not indexed whole: a btree row holds at
+# most 2704 bytes, which a block's transaction IDs or a multi-header adoption exceed.
+# PostgreSQL computes the digest, so the insert and the version-1 upgrade agree.
+RB_DIGEST = "sha256(convert_to(array_to_string({}, ' '), 'UTF8'))"
+ADOPTION_DIGEST = "sha256(convert_to(({})::text, 'UTF8'))"
+
+UPGRADE_1_2 = f"""
+ALTER TABLE lmh.rb_receipt ADD COLUMN digest bytea;
+UPDATE lmh.rb_receipt SET digest = {RB_DIGEST.format("txids")};
+ALTER TABLE lmh.rb_receipt DROP CONSTRAINT rb_receipt_pkey,
+  ALTER COLUMN txids SET NOT NULL, ADD PRIMARY KEY (rb, ns, digest);
+ALTER TABLE lmh.adoption ADD COLUMN digest bytea;
+UPDATE lmh.adoption SET digest = {ADOPTION_DIGEST.format("value")};
+ALTER TABLE lmh.adoption DROP CONSTRAINT adoption_pkey,
+  ALTER COLUMN value SET NOT NULL, ADD PRIMARY KEY (hash, ns, digest);
+"""
+
+
 class RecoveryRequired(ValueError):
     """The store cannot answer exactly without evidence it no longer holds."""
 
@@ -108,9 +126,14 @@ def migrate(conn: Any, binding: Mapping[str, Any]) -> None:
     """Create the schema; refuse a store made for another observer or chain."""
     value = dict(binding, schema_version=SCHEMA_VERSION)
     with conn.transaction():
+        exists = conn.execute("SELECT to_regclass('lmh.binding') IS NOT NULL AS e").fetchone()
+        row = exists["e"] and conn.execute("SELECT value FROM lmh.binding").fetchone()
+        if row and row["value"] == dict(binding, schema_version=1):
+            conn.execute(UPGRADE_1_2)
+            conn.execute("UPDATE lmh.binding SET value = %s", (json.dumps(value),))
+            row["value"] = value
         conn.execute(DDL)
-        row = conn.execute("SELECT value FROM lmh.binding").fetchone()
-        if row is None:
+        if not row:
             conn.execute("INSERT INTO lmh.binding VALUES (1, %s)", (json.dumps(value),))
         elif row["value"] != value:
             raise ValueError("Application store was created for another binding")
@@ -241,8 +264,10 @@ def flush(conn: Any, source: str, chunk: Chunk) -> None:
         [(h, size, ns) for h, (size, ns) in ev.first_wire.items()],
     )
     conn.cursor().executemany(
-        "INSERT INTO lmh.rb_receipt VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
-        [(rb, t, list(ids)) for rb, rows in ev.rb_receipts.items() for t, ids in rows],
+        "INSERT INTO lmh.rb_receipt (rb, ns, txids, digest) VALUES (%s, %s, %s, "
+        + RB_DIGEST.format("%s::text[]")
+        + ") ON CONFLICT DO NOTHING",
+        [(rb, t, list(ids), list(ids)) for rb, rows in ev.rb_receipts.items() for t, ids in rows],
     )
     refs = _check_existing(
         conn,
@@ -270,7 +295,10 @@ def flush(conn: Any, source: str, chunk: Chunk) -> None:
         for a in rows
     }
     conn.cursor().executemany(
-        "INSERT INTO lmh.adoption VALUES (%s, %s, %s) ON CONFLICT DO NOTHING", sorted(adoptions)
+        "INSERT INTO lmh.adoption (hash, ns, value, digest) VALUES (%s, %s, %s, "
+        + ADOPTION_DIGEST.format("%s::jsonb")
+        + ") ON CONFLICT DO NOTHING",
+        [(h, t, v, v) for h, t, v in sorted(adoptions)],
     )
     if chunk.mutations:
         cp = conn.execute("SELECT cutoff FROM lmh.checkpoint").fetchone()

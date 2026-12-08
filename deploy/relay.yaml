@@ -6,7 +6,7 @@
 # them as machine-format files to LOG_DIR on the host. db-sync follows the
 # node through the node socket in the same volume and writes to PostgreSQL
 # over the pod's loopback. The analyzer turns traces and db-sync's tables into
-# hourly figures in WWW_DIR, served on the host's loopback port 8080. Only the
+# hourly figures in WWW_DIR, served on the host's loopback port 18731. Only the
 # node's port 3001 is published beyond the host.
 #
 # The pod's names start with lmh-relay, never the repository's name: a
@@ -23,7 +23,7 @@
 #
 # Run (deploy/play.sh fills in the absolute paths; WWW_DIR defaults to LOG_DIR/../www):
 #   bash deploy/play.sh LOG_DIR [WWW_DIR]
-#   xdg-open http://127.0.0.1:8080/                    # or WWW_DIR/index.html
+#   xdg-open http://127.0.0.1:18731/                    # or WWW_DIR/index.html
 #   podman logs -f lmh-relay-node                      # Notice and above; first sync takes a while
 #   podman exec lmh-relay-node cardano-cli query tip   # syncProgress
 #   ls -R LOG_DIR                                      # trace files, one subdirectory per node
@@ -171,19 +171,21 @@ spec:
           readOnly: true
 
     # A static web server for WWW_DIR, published on the host's loopback only
-    # (http://127.0.0.1:8080/). To publish it more widely, change hostIP.
+    # (http://127.0.0.1:18731/). Not 8080: db-sync's Prometheus endpoint
+    # uses that inside the pod, and it is often taken on the host. To publish it
+    # more widely, change hostIP.
     - name: web
       image: localhost/lmh-relay-analyzer:latest
       command:
         - /bin/python3
         - -m
         - http.server
-        - "8080"
+        - "18731"
         - --directory
         - /www
       ports:
-        - containerPort: 8080
-          hostPort: 8080
+        - containerPort: 18731
+          hostPort: 18731
           hostIP: 127.0.0.1
           protocol: TCP
       securityContext:

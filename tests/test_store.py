@@ -222,3 +222,61 @@ def test_prune_keeps_the_active_and_unfinished_files(conn: Any, tmp_path: Path) 
     store.ingest_file(conn, old, HOST, sealed=True)
     assert store.prune_files(conn, tmp_path, 2**62) == ["node-1.json"]
     assert unfinished.exists() and active.exists()
+
+
+def big_chunk() -> store.Chunk:
+    """An RB receipt and an adoption far over btree's 2704-byte row limit."""
+    from builders import H
+
+    from local_mempool_health.evidence import Adoption
+
+    chunk = store.Chunk()
+    ids = tuple(f"{i:064x}" for i in range(300))
+    chunk.evidence.rb_receipts[H] = [(T0, ids), (T0, ids), (T0 + 1, ids[:1])]
+    headers = tuple(f"{i:064x}" for i in range(100))
+    a = Adoption(T0, H, "ChainDB.AddBlockEvent.AddedToCurrentChain", headers, None)
+    chunk.evidence.adoptions[H] = [a, a]
+    return chunk
+
+
+def test_large_receipts_and_adoptions_are_stored_once(conn: Any) -> None:
+    from builders import block
+
+    for _ in range(2):  # a replay adds nothing
+        with conn.transaction():
+            store.flush(conn, "node-a.json", big_chunk())
+    got = store.evidence_for(conn, [block()])
+    expected = big_chunk().evidence
+    assert got.rb_receipts == {k: v[1:] for k, v in expected.rb_receipts.items()}
+    assert got.adoptions == {k: v[:1] for k, v in expected.adoptions.items()}
+
+
+def test_version_1_store_is_upgraded_in_place(conn: Any) -> None:
+    from builders import block
+
+    conn.execute("DROP SCHEMA lmh CASCADE")
+    conn.execute(
+        """
+        CREATE SCHEMA lmh;
+        CREATE TABLE lmh.binding (id int PRIMARY KEY CHECK (id = 1), value jsonb NOT NULL);
+        CREATE TABLE lmh.rb_receipt (rb text, ns bigint, txids text[], PRIMARY KEY (rb, ns, txids));
+        CREATE TABLE lmh.adoption (
+          hash text, ns bigint, value jsonb, PRIMARY KEY (hash, ns, value));
+        """
+    )
+    conn.execute(
+        "INSERT INTO lmh.binding VALUES (1, %s)", (json.dumps(dict(host=HOST, schema_version=1)),)
+    )
+    small = store.Chunk()
+    small.evidence.rb_receipts = {block().rb_hash: [(T0, (A,))]}
+    conn.execute("INSERT INTO lmh.rb_receipt VALUES (%s, %s, %s)", (block().rb_hash, T0, [A]))
+    store.migrate(conn, dict(host=HOST))
+    binding = conn.execute("SELECT value FROM lmh.binding").fetchone()["value"]
+    assert binding == dict(host=HOST, schema_version=store.SCHEMA_VERSION)
+    with conn.transaction():
+        store.flush(conn, "node-a.json", small)  # the upgraded row deduplicates it
+        store.flush(conn, "node-a.json", big_chunk())
+    got = store.evidence_for(conn, [block()]).rb_receipts[block().rb_hash]
+    expected = {(T0, (A,)), *big_chunk().evidence.rb_receipts[block().rb_hash]}
+    assert len(got) == len(expected) == 3 and set(got) == expected
+    store.migrate(conn, dict(host=HOST))  # idempotent
