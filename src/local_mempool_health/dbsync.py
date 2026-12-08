@@ -150,11 +150,20 @@ def project_block(
     )
 
 
+#: Relations small by construction, which the planner may rightly scan whole:
+#: ``epoch_param`` has one row per epoch (four a day on Musashi), and PostgreSQL scans
+#: it rather than read its primary key (observed live, 2026-12-08).
+SCANNABLE = frozenset({"epoch_param"})
+
+
 def plan_guard(plan: Any) -> None:
     """Refuse a query plan that scans a whole live relation (B-0054 ``plan_guard``)."""
 
     def check(node: Mapping[str, Any]) -> None:
-        if node.get("Node Type") in ("Seq Scan", "Parallel Seq Scan", "Foreign Scan"):
+        if (
+            node.get("Node Type") in ("Seq Scan", "Parallel Seq Scan", "Foreign Scan")
+            and node.get("Relation Name") not in SCANNABLE
+        ):
             raise ValueError("Unreviewed live table scan: " + node.get("Relation Name", "unknown"))
         for child in node.get("Plans", []):
             check(child)

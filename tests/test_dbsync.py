@@ -178,6 +178,11 @@ def test_plan_guard() -> None:
     ]
     with pytest.raises(ValueError, match="scan: tx"):
         dbsync.plan_guard(bad)
+    params = [{"Plan": {"Node Type": "Seq Scan", "Relation Name": "epoch_param"}}]
+    dbsync.plan_guard(params)  # one row per epoch
+    for kind in ("Seq Scan", "Parallel Seq Scan"):
+        with pytest.raises(ValueError, match="scan: block"):
+            dbsync.plan_guard([{"Plan": {"Node Type": kind, "Relation Name": "block"}}])
 
 
 def test_queries_name_only_w49_columns() -> None:
