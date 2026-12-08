@@ -407,7 +407,9 @@ def ingest_directory(
 ) -> dict[str, Any]:
     """Advance through the trace files, oldest first, within ``budget_bytes``.
 
-    Returns whether ingest has caught up with every file present.
+    Ingest has caught up when the budget was not exhausted: every file was read to the
+    end it had when read. The tracer keeps appending, so the backlog measured afterwards
+    is rarely zero, and requiring zero starved the hourly calculation (2026-12-08).
     """
     files = trace_files(directory)
     consumed = 0
@@ -428,7 +430,12 @@ def ingest_directory(
     for path in files:
         row = rows.get(path.name)
         backlog += max(0, path.stat().st_size - (row["offset_bytes"] if row else 0))
-    return dict(caught_up=backlog == 0, backlog_bytes=backlog, consumed=consumed, files=len(files))
+    return dict(
+        caught_up=consumed < budget_bytes,
+        backlog_bytes=backlog,
+        consumed=consumed,
+        files=len(files),
+    )
 
 
 def prune_files(conn: Any, directory: Path, ingested_before_ns: int) -> list[str]:

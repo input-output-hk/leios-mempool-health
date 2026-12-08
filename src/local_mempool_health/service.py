@@ -414,6 +414,8 @@ def run(c: Config) -> None:
         app,
         dict(host=c.host, system_start_ns=chain.system_start_ns, slot_ms=chain.slot_ms),
     )
+    # A restart usually brings new code: retry failed hours now, not after their backoff.
+    app.execute("UPDATE lmh.hour SET retry_ns = 0 WHERE state = 'failed'")
     last_verify = time.time_ns()
     last_maintenance = 0
     status: dict[str, Any] = {}
@@ -457,7 +459,9 @@ def run(c: Config) -> None:
             status["error"] = f"{type(e).__name__}: {e}"[:500]
             if job is not None:
                 try:
-                    mark(app, job["start_ns"], "failed", type(e).__name__, now, True)
+                    mark(
+                        app, job["start_ns"], "failed", f"{type(e).__name__}: {e}"[:300], now, True
+                    )
                 except Exception:
                     traceback.print_exc()
         try:

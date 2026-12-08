@@ -10,7 +10,10 @@ are the certified EB's closure, which the node spliced in.
 ``block.eb_closure_size`` is not used: db-sync computes it as the sum of ``tx.size + 4``,
 the consensus mempool's measure, not the ledger's (the sum of original byte lengths, which
 ``leios_max_eb_txs_size`` bounds). ``leios_cert`` is joined laterally, so each block is one
-index lookup; a plain join let the planner scan the whole table (2026-12-07). ``LIMIT 2``
+index lookup; a plain join let the planner scan the whole table (2026-12-07). Every
+join is lateral with a ``LIMIT`` for the same reason: a candidate batch of 512 hashes
+made the planner hash-join all of ``block`` (2026-12-08). ``LIMIT 2`` on ``tx_cbor``
+keeps a repeated CBOR row visible as a repeated identity; ``block.id`` is unique. ``LIMIT 2``
 keeps a second certificate row visible, as a repeated block.
 
 ``numeric`` columns (``word64type``) arrive as ``Decimal``; they are accepted only when
@@ -53,7 +56,8 @@ BLOCKS = """SELECT b.id, b.block_no, b.slot_no, b.epoch_no, encode(b.hash, 'hex'
  b.eb_announcement_size, b.eb_closure_size, b.tx_count, b.size AS rb_body_bytes,
  c.id AS leios_cert_id, c.signer_count
  FROM public.block b
- LEFT JOIN public.block p ON p.id = b.previous_id
+ LEFT JOIN LATERAL (SELECT hash, slot_no, epoch_no, eb_announcement_hash FROM public.block
+   WHERE id = b.previous_id LIMIT 1) p ON true
  LEFT JOIN LATERAL (SELECT id, signer_count FROM public.leios_cert
    WHERE block_id = b.id LIMIT 2) c ON true
  WHERE b.slot_no >= %s AND b.slot_no <= %s AND b.block_no IS NOT NULL
@@ -62,7 +66,8 @@ BLOCKS = """SELECT b.id, b.block_no, b.slot_no, b.epoch_no, encode(b.hash, 'hex'
 MEMBERS = """SELECT t.id AS tx_row_id, encode(t.hash, 'hex') AS txid, t.block_id, t.block_index,
  t.parent_tx_id, t.size, t.valid_contract, t.invalid_before, t.invalid_hereafter,
  c.id AS cbor_row_id, c.bytes AS cbor
- FROM public.tx t LEFT JOIN public.tx_cbor c ON c.tx_id = t.id
+ FROM public.tx t
+ LEFT JOIN LATERAL (SELECT id, bytes FROM public.tx_cbor WHERE tx_id = t.id LIMIT 2) c ON true
  WHERE t.block_id = %s ORDER BY t.block_index, t.id LIMIT %s"""
 
 
@@ -175,8 +180,9 @@ CANDIDATES = """SELECT t.id AS tx_row_id, encode(t.hash, 'hex') AS txid, t.block
  t.parent_tx_id, b.slot_no AS canonical_slot, encode(b.hash, 'hex') AS canonical_rb_hash,
  t.size, t.valid_contract, t.invalid_before, t.invalid_hereafter,
  c.id AS cbor_row_id, c.bytes AS cbor
- FROM public.tx t LEFT JOIN public.tx_cbor c ON c.tx_id = t.id
- JOIN public.block b ON b.id = t.block_id
+ FROM public.tx t
+ LEFT JOIN LATERAL (SELECT id, bytes FROM public.tx_cbor WHERE tx_id = t.id LIMIT 2) c ON true
+ JOIN LATERAL (SELECT slot_no, hash FROM public.block WHERE id = t.block_id LIMIT 1) b ON true
  WHERE t.hash = ANY(%s::bytea[]) LIMIT %s"""
 
 CANDIDATE_BATCH = 512

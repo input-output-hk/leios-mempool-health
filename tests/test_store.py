@@ -280,3 +280,13 @@ def test_version_1_store_is_upgraded_in_place(conn: Any) -> None:
     expected = {(T0, (A,)), *big_chunk().evidence.rb_receipts[block().rb_hash]}
     assert len(got) == len(expected) == 3 and set(got) == expected
     store.migrate(conn, dict(host=HOST))  # idempotent
+
+
+def test_caught_up_means_the_budget_was_not_exhausted(conn: Any, tmp_path: Path) -> None:
+    raw = tracer_bytes(EVENTS)
+    # The tracer is mid-write: a fresh, incomplete object stays as backlog.
+    (tmp_path / "node-1.json").write_bytes(raw + b'\n{"at":')
+    r = store.ingest_directory(conn, tmp_path, HOST, budget_bytes=len(raw) - 1)
+    assert not r["caught_up"]
+    r = store.ingest_directory(conn, tmp_path, HOST)
+    assert r["caught_up"] and r["backlog_bytes"] > 0
