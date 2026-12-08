@@ -5,7 +5,9 @@
 # traces over a socket in the pod's shared /ipc volume, and the tracer writes
 # them as machine-format files to LOG_DIR on the host. db-sync follows the
 # node through the node socket in the same volume and writes to PostgreSQL
-# over the pod's loopback. Only the node's port 3001 is published.
+# over the pod's loopback. The analyzer turns traces and db-sync's tables into
+# hourly figures in WWW_DIR, served on the host's loopback port 8080. Only the
+# node's port 3001 is published beyond the host.
 #
 # The pod's names start with lmh-relay, never the repository's name: a
 # development container is often named after the repository, and
@@ -16,10 +18,12 @@
 #   $(nix build --print-out-paths .#image-relay-node -L --accept-flake-config) | podman load
 #   $(nix build --print-out-paths .#image-relay-tracer -L --accept-flake-config) | podman load
 #   $(nix build --print-out-paths .#image-relay-dbsync -L --accept-flake-config) | podman load
+#   $(nix build --print-out-paths .#image-relay-analyzer -L --accept-flake-config) | podman load
 #   bash deploy/create-secret.sh             # random PostgreSQL password as Podman secret lmh-postgres
 #
-# Run (deploy/play.sh fills in LOG_DIR's absolute path):
-#   bash deploy/play.sh LOG_DIR
+# Run (deploy/play.sh fills in the absolute paths; WWW_DIR defaults to LOG_DIR/../www):
+#   bash deploy/play.sh LOG_DIR [WWW_DIR]
+#   xdg-open http://127.0.0.1:8080/                    # or WWW_DIR/index.html
 #   podman logs -f lmh-relay-node                      # Notice and above; first sync takes a while
 #   podman exec lmh-relay-node cardano-cli query tip   # syncProgress
 #   ls -R LOG_DIR                                      # trace files, one subdirectory per node
@@ -134,12 +138,69 @@ spec:
           mountPath: /secrets
           readOnly: true
 
+    # The analyzer: ingests the trace files into the "lmh" schema of the same
+    # PostgreSQL database (db-sync's tables are only read), computes each UTC
+    # hour 45 minutes after it ends, and writes figures and data to WWW_DIR.
+    # It deletes trace files 24 hours after it has fully ingested them
+    # (LMH_RETENTION_HOURS), so it needs /logs read-write.
+    - name: analyzer
+      image: localhost/lmh-relay-analyzer:latest
+      lifecycle:
+        stopSignal: SIGTERM
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
+      env:
+        # The tracer files the node's logs under its node name, "relay".
+        - name: LMH_LOG_DIR
+          value: /logs/relay
+        - name: LMH_HOST
+          value: lmh-relay
+        - name: LMH_PG_HOST
+          value: 127.0.0.1
+        - name: LMH_RETENTION_HOURS
+          value: "24"
+      volumeMounts:
+        - name: logs
+          mountPath: /logs
+        - name: www
+          mountPath: /www
+        - name: postgres-secret
+          mountPath: /secrets
+          readOnly: true
+
+    # A static web server for WWW_DIR, published on the host's loopback only
+    # (http://127.0.0.1:8080/). To publish it more widely, change hostIP.
+    - name: web
+      image: localhost/lmh-relay-analyzer:latest
+      command:
+        - /bin/python3
+        - -m
+        - http.server
+        - "8080"
+        - --directory
+        - /www
+      ports:
+        - containerPort: 8080
+          hostPort: 8080
+          hostIP: 127.0.0.1
+          protocol: TCP
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
+      volumeMounts:
+        - name: www
+          mountPath: /www
+          readOnly: true
+
   volumes:
     # The node's chain database and ledger snapshots: a Podman named volume.
     - name: node-state
       persistentVolumeClaim:
         claimName: lmh-relay-state
-    # The PostgreSQL cluster (db-sync's tables; later also the application schema).
+    # The PostgreSQL cluster: db-sync's tables and the analyzer's lmh schema.
     - name: postgres-data
       persistentVolumeClaim:
         claimName: lmh-postgres-data
@@ -158,4 +219,10 @@ spec:
     - name: logs
       hostPath:
         path: ./logs
+        type: DirectoryOrCreate
+    # Published figures and data, also readable on the host. deploy/play.sh
+    # replaces this path with an absolute one.
+    - name: www
+      hostPath:
+        path: ./www
         type: DirectoryOrCreate

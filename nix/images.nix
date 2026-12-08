@@ -5,6 +5,7 @@
 #   $(nix build --print-out-paths .#image-relay-node) | podman load
 #   $(nix build --print-out-paths .#image-relay-tracer) | podman load
 #   $(nix build --print-out-paths .#image-relay-dbsync) | podman load
+#   $(nix build --print-out-paths .#image-relay-analyzer) | podman load
 #
 # PostgreSQL is upstream's image, pinned by digest in deploy/relay.yaml.
 #
@@ -34,6 +35,8 @@
   dbSyncSchema, # that input's schema/ directory (migrations)
   dbSyncRev,
   nodeRev, # the cardano-node commit the patches apply to
+  analyzerPython, # Python with the analyzer's runtime dependencies
+  analyzerSrc, # this repository's src/ (the local_mempool_health package)
   revision,
 }:
 let
@@ -170,6 +173,12 @@ let
     '';
   };
 
+  # The analyzer's package, importable from /app/src.
+  analyzerApp = runCommand "lmh-analyzer-app" { } ''
+    mkdir -p $out/app
+    cp -r ${analyzerSrc} $out/app/src
+  '';
+
   dbSyncSchemaDir = runCommand "db-sync-schema" { } ''
     mkdir -p $out/schema
     cp ${dbSyncSchema}/*.sql $out/schema/
@@ -295,6 +304,55 @@ in
         "org.opencontainers.image.description" =
           "cardano-db-sync leios-w49 following the relay, with tx_cbor enabled";
         "io.local-mempool-health.db-sync-rev" = dbSyncRev;
+      };
+    };
+  };
+
+  # The analyzer (ingest, hourly calculation, publication to /www) and, with
+  # another command, the static web server for /www. See deploy/relay.yaml.
+  relay-analyzer = dockerTools.streamLayeredImage {
+    name = "lmh-relay-analyzer";
+    tag = "latest";
+    contents = [
+      (buildEnv {
+        name = "relay-analyzer-env";
+        paths = baseTools ++ [
+          analyzerPython
+          analyzerApp
+          relayConfig
+        ];
+      })
+    ]
+    ++ etcFiles;
+    extraCommands = ''
+      mkdir -p logs www secrets tmp root
+      chmod 1777 tmp
+    '';
+    config = {
+      User = "0";
+      WorkingDir = "/app";
+      Env = baseEnv ++ [
+        "HOME=/root"
+        "PYTHONPATH=/app/src"
+        "PYTHONDONTWRITEBYTECODE=1"
+        "PYTHONUNBUFFERED=1"
+        "MPLCONFIGDIR=/tmp/matplotlib"
+        "LMH_SHELLEY_GENESIS=/config/shelley-genesis.json"
+      ];
+      Cmd = [
+        "/bin/python3"
+        "-m"
+        "local_mempool_health.service"
+      ];
+      StopSignal = "SIGTERM";
+      Volumes = {
+        "/logs" = { };
+        "/www" = { };
+      };
+      Labels = labels {
+        "org.opencontainers.image.title" = "lmh-relay-analyzer";
+        "org.opencontainers.image.description" =
+          "local-mempool-health analyzer: trace ingest, hourly calculation and figures";
       };
     };
   };

@@ -49,8 +49,15 @@ Run with `python3 -m pytest` (73 tests on 2026-11-25, none skipped while `vendor
   - the archived 181-block production view drawn by both renderers, structure-identical.
 - Parity is regression evidence only. Both implementations share one design, so agreement does not validate the science.
 
-## Not yet ported (next steps)
+## Ported since (2026-12-08)
 
-1. The db-sync queries and the EXPLAIN index guard (`chain.py` SQL, `CandidateLookup`). Their tests need a real PostgreSQL with db-sync's schema and indexes.
-2. Ingest, in a PostgreSQL schema (decision 6): source offsets, rotation, partial lines and a final object with no trailing newline, all committed with the derived facts.
-3. The hourly driver, publication to a local directory, and the pod.
+1. **db-sync** (`dbsync`): blocks, parameters, certificates and candidate resources, read in one repeatable-read transaction with the EXPLAIN index guard. Checked against the pod's db-sync with `deploy/check-dbsync.sql`.
+2. **Ingest** (`store`): the `lmh` schema. Offsets are committed with the derived facts; rotation, the tracer's newline-*before*-object framing and a still-growing final object are handled. The stock is a checkpointed `StockState` plus the mutations after it. Tests: `tests/test_store.py`, which needs PostgreSQL and so runs on the host only.
+3. **The analyzer** (`service`) and its image and containers in the pod.
+
+Differences from B-0054's service:
+
+- A line the parser rejects is recorded in `lmh.rejection` and counted in the hour's JSON (`rejected_lines`) instead of stopping ingest; a rejected *mempool* line also breaks stock continuity, so the stock is unqualified until the next zero-occupancy anchor. Contradictory evidence still stops ingest.
+- A node restart (any `Startup.*` event) breaks stock continuity the same way.
+- Hours are recomputed for late evidence and every 6 hours only while they are newer than the stock checkpoint (about 24 hours); B-0054 kept 28 days but needed archive recovery to recompute old hours. Older hours are frozen.
+- No S3 and no archive recovery: publication is the local `www/` directory.

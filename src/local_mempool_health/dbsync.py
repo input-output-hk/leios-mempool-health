@@ -21,14 +21,15 @@ database), and ``snapshot``, which runs the queries in one read-only, repeatable
 transaction and refuses any plan that scans a live table.
 """
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, fields
 from decimal import Decimal
 from typing import Any
 
 from .chain import Block, ProtocolParams
 from .observations import full_hash
-from .resources import from_row
+from .resources import TxResources, from_row
 
 MAX_BLOCKS = 200
 MAX_MEMBERS = 20000
@@ -161,6 +162,17 @@ def plan_guard(plan: Any) -> None:
     check(plan[0]["Plan"])
 
 
+CANDIDATES = """SELECT t.id AS tx_row_id, encode(t.hash, 'hex') AS txid, t.block_id, t.block_index,
+ t.parent_tx_id, b.slot_no AS canonical_slot, encode(b.hash, 'hex') AS canonical_rb_hash,
+ t.size, t.valid_contract, t.invalid_before, t.invalid_hereafter,
+ c.id AS cbor_row_id, c.bytes AS cbor
+ FROM public.tx t LEFT JOIN public.tx_cbor c ON c.tx_id = t.id
+ JOIN public.block b ON b.id = t.block_id
+ WHERE t.hash = ANY(%s::bytea[]) LIMIT %s"""
+
+CANDIDATE_BATCH = 512
+
+
 @dataclass(frozen=True)
 class Snapshot:
     tip: dict[str, Any]
@@ -169,36 +181,75 @@ class Snapshot:
     upper_slot: int
 
 
-def snapshot(conn: Any, low_slot: int, high_slot: int, max_blocks: int = MAX_BLOCKS) -> Snapshot:
-    """Canonical blocks with ``low_slot <= slot <= high_slot``, read in one transaction.
+class Reader:
+    """Queries inside one read-only, repeatable-read transaction (see ``reading``)."""
 
-    ``conn`` is a psycopg connection with ``row_factory=dict_row``. A bound that would
-    truncate the population fails instead.
-    """
-    if type(low_slot) is not int or type(high_slot) is not int or not 0 <= low_slot <= high_slot:
-        raise ValueError("Invalid slot interval")
+    def __init__(self, conn: Any) -> None:
+        self.conn = conn
 
-    def query(sql: str, args: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
-        plan_guard(conn.execute("EXPLAIN (FORMAT JSON) " + sql, args).fetchone()["QUERY PLAN"])
-        return conn.execute(sql, args).fetchall()  # type: ignore[no-any-return]
+    def query(self, sql: str, args: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
+        plan = self.conn.execute("EXPLAIN (FORMAT JSON) " + sql, args).fetchone()
+        plan_guard(plan["QUERY PLAN"])
+        return self.conn.execute(sql, args).fetchall()  # type: ignore[no-any-return]
 
-    with conn.transaction():
-        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        tip = query(TIP)
+    def tip(self) -> dict[str, Any]:
+        tip = self.query(TIP)
         if len(tip) != 1:
             raise ValueError("Missing db-sync tip")
-        rows = query(BLOCKS, (low_slot, high_slot, max_blocks + 1))
+        return tip[0]
+
+    def snapshot(self, low_slot: int, high_slot: int, max_blocks: int = MAX_BLOCKS) -> Snapshot:
+        """Canonical blocks with ``low_slot <= slot <= high_slot``.
+
+        A bound that would truncate the population fails instead.
+        """
+        if (
+            type(low_slot) is not int
+            or type(high_slot) is not int
+            or not 0 <= low_slot <= high_slot
+        ):
+            raise ValueError("Invalid slot interval")
+        tip = self.tip()
+        rows = self.query(BLOCKS, (low_slot, high_slot, max_blocks + 1))
         if len(rows) > max_blocks:
             raise ValueError("Block projection bound exceeded; no population truncation")
         if len({r["rb_hash"] for r in rows}) != len(rows):
             raise ValueError("Block repeated (more than one leios_cert row?)")
-        params = params_by_epoch(query(PARAMS, (PARAM_EPOCHS,)))
+        params = params_by_epoch(self.query(PARAMS, (PARAM_EPOCHS,)))
         blocks = []
         total = 0
         for row in rows:
-            members = query(MEMBERS, (row["id"], MAX_MEMBERS + 1))
+            members = self.query(MEMBERS, (row["id"], MAX_MEMBERS + 1))
             total += len(members)
             if len(members) > MAX_MEMBERS or total > MAX_MEMBERS * max_blocks:
                 raise ValueError("Membership projection bound exceeded")
             blocks.append(project_block(row, members, params))
-    return Snapshot(tip[0], tuple(blocks), low_slot, high_slot)
+        return Snapshot(tip, tuple(blocks), low_slot, high_slot)
+
+    def resources(self, txids: Iterable[str]) -> dict[str, TxResources]:
+        """Canonical resources of mempool candidates; a txid not on chain is absent."""
+        wanted = sorted(set(txids))
+        out: dict[str, TxResources] = {}
+        for i in range(0, len(wanted), CANDIDATE_BATCH):
+            batch = wanted[i : i + CANDIDATE_BATCH]
+            rows = self.query(CANDIDATES, ([bytes.fromhex(t) for t in batch], len(batch) + 1))
+            found = [r["txid"] for r in rows]
+            if len(found) != len(set(found)) or not set(found) <= set(batch):
+                raise ValueError("Candidate lookup returned a wrong or repeated identity")
+            for r in rows:
+                out[r["txid"]] = from_row(r)
+        return out
+
+
+@contextmanager
+def reading(conn: Any) -> Iterator[Reader]:
+    """``conn`` is a psycopg connection with ``row_factory=dict_row``."""
+    with conn.transaction():
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        yield Reader(conn)
+
+
+def snapshot(conn: Any, low_slot: int, high_slot: int, max_blocks: int = MAX_BLOCKS) -> Snapshot:
+    """Canonical blocks with ``low_slot <= slot <= high_slot``, read in one transaction."""
+    with reading(conn) as r:
+        return r.snapshot(low_slot, high_slot, max_blocks)

@@ -4,7 +4,28 @@
 
 **Local mempool relationship to blocks** is an observer-relative diagnostic for Leios. For each canonical ranking block (RB) it shows how far ahead one relay had already seen the block's transactions. It also shows what hypothetical resource-only packing of that relay's local mempool could have added.
 
-Node baseline: `rc-2026w49a` (the w49 chain), with the transaction-logging patches in [node/](node/README.md) (ported, built and unit- and integration-tested on the host; not runtime-qualified). Status: the scientific core is extracted (see [docs/core-extraction.md](docs/core-extraction.md)). Ingest, db-sync access, publication and the Podman deployment are not yet written. Decisions so far are in [docs/decisions.md](docs/decisions.md).
+Node baseline: `rc-2026w49a` (the w49 chain), with the transaction-logging patches in [node/](node/README.md) (ported, built and unit- and integration-tested on the host; not runtime-qualified). Status: the scientific core is extracted (see [docs/core-extraction.md](docs/core-extraction.md)); ingest, db-sync access, the hourly analyzer and the Podman deployment are written. The analyzer has not yet run against the live pod. Decisions so far are in [docs/decisions.md](docs/decisions.md).
+
+## Running it (stake pool operators)
+
+One Podman pod ([deploy/relay.yaml](deploy/relay.yaml)) runs a Musashi relay with the logging patches, `cardano-tracer`, cardano-db-sync, PostgreSQL 17, the analyzer and a small web server.
+
+**Needs:** Linux with rootless Podman and Nix (flakes enabled; the IOG binary cache is used), inbound TCP 3001 forwarded to the host, and disk for the chain, db-sync's database and about 30 GB of trace files (the relay writes roughly 0.5–1 GB of traces an hour; the analyzer deletes each file 24 hours after it has ingested it).
+
+```sh
+# Build and load the images (once, and after every update):
+for i in node tracer dbsync analyzer; do
+  "$(nix build --print-out-paths .#image-relay-$i --accept-flake-config)" | podman load
+done
+bash deploy/create-secret.sh          # once: random PostgreSQL password (Podman secret)
+bash deploy/play.sh DATA/logs DATA/www
+# Stop cleanly (the node closes its database; up to 300 s):
+podman pod stop --time 300 lmh-relay
+```
+
+Then open <http://127.0.0.1:8080/> (or `DATA/www/index.html`). Each UTC hour appears about 45 minutes after it ends, as `hours/<hour>.png` with its data in `hours/<hour>.json`; `latest.png` is the newest and `status.json` reports ingest and errors.
+
+**Expect** the node and db-sync to need hours to sync, and the relay to need **12 hours or more of uptime** before its peers send it transactions; hours before that are not representative. Hours are labeled `partial` when some blocks lack a local receipt, a qualified mempool reconstruction or resources; unknown values are drawn as unavailable, never as zero.
 
 ## Development
 

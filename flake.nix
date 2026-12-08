@@ -50,6 +50,16 @@
 
         # The relay pod's images (deploy/relay.yaml).
         images = pkgs.callPackage ./nix/images.nix {
+          # The analyzer's runtime: the core's dependencies plus the PostgreSQL client.
+          analyzerPython = pkgs.python3.withPackages (
+            ps: with ps; [
+              numpy
+              matplotlib
+              cbor2
+              psycopg
+            ]
+          );
+          analyzerSrc = ./src;
           inherit (node) cardano-node cardano-cli cardano-tracer;
           nodeRev = cardano-node.rev;
           cardano-db-sync = cardano-db-sync.packages.${system}.default;
@@ -96,6 +106,7 @@
           image-relay-node = images.relay-node;
           image-relay-tracer = images.relay-tracer;
           image-relay-dbsync = images.relay-dbsync;
+          image-relay-analyzer = images.relay-analyzer;
           default = node.node-verify;
         };
 
