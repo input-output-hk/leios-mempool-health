@@ -38,17 +38,17 @@ for name in "$POD" "$POD-node" "$POD-tracer" "$POD-postgres" "$POD-dbsync" "$POD
 done
 for image in lmh-relay-node lmh-relay-tracer lmh-relay-dbsync lmh-relay-analyzer; do
   podman image exists "localhost/$image:latest" || {
-    echo "image localhost/$image:latest is not loaded; see the setup lines in deploy/relay.yaml" >&2
+    echo "image localhost/$image:latest is not loaded; see Install in docs/operating.md" >&2
     exit 1
   }
 done
-if podman pod exists "$POD"; then
-  echo "stopping pod $POD cleanly before replacing it (up to 300 s)" >&2
-  podman pod stop --time 300 "$POD" > /dev/null
-fi
 podman secret exists lmh-postgres || {
   echo "no Podman secret lmh-postgres: run bash deploy/create-secret.sh first" >&2
   exit 1
 }
+if podman pod exists "$POD"; then
+  echo "stopping pod $POD cleanly before replacing it (up to 300 s)" >&2
+  podman pod stop --time 300 "$POD" > /dev/null
+fi
 sed -e "s|path: \./logs$|path: $LOG_DIR|" -e "s|path: \./www$|path: $WWW_DIR|" "$DEPLOY/relay.yaml" \
   | podman kube play --replace -

@@ -1,4 +1,4 @@
-# The relay pod's two OCI images (deploy/relay.yaml), built with
+# The relay pod's four OCI images (deploy/relay.yaml), built with
 # dockerTools.streamLayeredImage as in input-output-hk/txgen nix/images.nix.
 # Load with:
 #
@@ -9,8 +9,8 @@
 #
 # PostgreSQL is upstream's image, pinned by digest in deploy/relay.yaml.
 #
-# Both are stateless: the chain database, the shared sockets and the captured
-# logs are volumes.
+# All are stateless: the chain database, the PostgreSQL cluster, db-sync's
+# snapshots, the shared sockets, the captured logs and the figures are volumes.
 {
   dockerTools,
   buildEnv,

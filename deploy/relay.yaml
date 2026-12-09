@@ -43,9 +43,11 @@
 # (lmh-dbsync-state). Removing lmh-relay-state forces the node to resync;
 # removing lmh-postgres-data and lmh-dbsync-state together forces db-sync to.
 # The PostgreSQL password is fixed when the cluster is first initialised, so
-# keep the secret as long as lmh-postgres-data exists. The trace files in
-# LOG_DIR are kept, and the tracer never deletes them (rotation at 100 MB, no
-# age or count limit in practice): watch the disk.
+# keep the secret as long as lmh-postgres-data exists. The tracer never
+# deletes trace files (rotation at 100 MB); the analyzer deletes each one 24
+# hours after it has fully ingested it, so LOG_DIR holds about a day of traces.
+#
+# Operator guide: docs/operating.md.
 #
 # Published: the node's port 3001 (hostPort 3001), so peers can connect in and
 # send transactions. Expect 12 hours or more of uptime before connectivity is

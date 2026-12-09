@@ -51,3 +51,37 @@ def test_empty_hour_draws_a_placeholder(tmp_path: Path) -> None:
     png = service.draw([], chain, 5 * HOUR, "no_blocks")
     assert png.startswith(b"\x89PNG")
     assert service.utc_hour(5 * HOUR + 59 * 60 * NS) == "1970-01-01T05"
+
+
+def test_repeated_failures_exit_so_podman_restarts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dead connection fails every tick; the analyzer must not loop on it forever."""
+    g = tmp_path / "shelley-genesis.json"
+    g.write_text(json.dumps(dict(systemStart="2026-12-03T00:00:00Z", slotLength=1)))
+    closed = []
+
+    class Dead:
+        def execute(self, *_: object) -> None:
+            return None
+
+        def close(self) -> None:
+            closed.append(self)
+
+    def lost(*_: object) -> None:
+        raise OSError("server closed the connection unexpectedly")
+
+    monkeypatch.setattr(service, "connect", lambda c: Dead())
+    monkeypatch.setattr(service.store, "migrate", lambda *_: None)
+    monkeypatch.setattr(service.store, "ingest_directory", lost)
+    monkeypatch.setattr(service.time, "sleep", lambda _: None)
+    c = Config.from_env(
+        {"LMH_SHELLEY_GENESIS": str(g), "LMH_WWW_DIR": str(tmp_path), "LMH_LOG_DIR": str(tmp_path)}
+    )
+    with pytest.raises(SystemExit) as exit_:
+        service.run(c)
+    assert exit_.value.code == 1
+    assert len(closed) == 2
+    status = json.loads((tmp_path / "status.json").read_text())
+    assert status["consecutive_errors"] == service.MAX_CONSECUTIVE_ERRORS
+    assert "server closed" in status["error"]

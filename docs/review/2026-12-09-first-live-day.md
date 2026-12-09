@@ -35,7 +35,7 @@ A larger queue would therefore change nothing.
 
 - There were no occupancy mismatches, no same-nanosecond ambiguities, no removals of non-resident transactions, no re-admissions, and no rejected mempool lines.
 - The restarts at 16:46, 21:18 and 21:34 fell inside unqualified windows, so they do not show as transitions.
-- The 953 rejected lines (`BlockFetch.Remote.Receive.Block: Missing RB transaction ids`) are not mempool events, so they cannot break the reconstruction.
+- The 953 rejected lines (`BlockFetch.Remote.Receive.Block: Missing RB transaction ids`) are not mempool events, so they cannot break the reconstruction. Their times were not checked. They are most likely from the node without patch 0005, which ran until about 16:00, since every block from 16:00 on has a receipt.
 - **Implication:** after a restart, expect up to about an hour of `x` until the mempool next empties.
 
 ### Hour by hour

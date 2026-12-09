@@ -64,14 +64,18 @@ sh node/apply.sh cardano-node
 
 The script checks the patch checksums and the checkout's commit, and refuses a dirty tree. Every patch has to apply before anything changes.
 
-## Status (2026-12-07)
+## Status (2026-12-09)
 
 - **Applies:** `apply.sh` applies the patches to a fresh `2d43d1c5` worktree, and the result is identical to the port tree. On 2026-12-07 they also applied unchanged to a fresh `e0341690` (w49a) worktree, whose result differs from the w49 tree only in upstream's `cabal.project`. With 0005 (2026-12-07) all four apply to a fresh `e0341690`, with the same result. 0005 changes a file 0002 creates, so `apply.sh` now checks the patches in order, each on top of the last, in a scratch index before touching the work tree.
-- **0005 is not yet built.** It needs a host `nix build .#node-verify`; its new tests are in `transaction-logging-integration`.
+- **0005 builds (2026-12-08).** The first host build failed because `Data.SOP.Strict` comes from `strict-sop-core`, which the patch had not declared; it is now in the patch's `build-depends`. The relay image with 0005 has run since 2026-12-08. Its tests are in `transaction-logging-integration`; no result for a `node-verify` run that includes 0005 is recorded here, so rerun it to confirm.
 - **Builds and passes its tests on the host (2026-12-07, `nix build .#node-verify`):** `transaction-logging-test` passed 64 of 64 checks, and `transaction-logging-integration` 16 of 16. `cardano-node` reports gitrev `e0341690`, and `cardano-tracer` builds. The first attempt failed on four `-Werror` errors in 0003, now fixed: `detail` shadowed `Cardano.Logging.detail` in `formatLeiosFetchWith`, and `Show (GenTxId blk)` was a redundant constraint on the three mempool formatters. GHC isn't available in this container, so build only on the host.
   - The integration test asserts that `endorserBlockReferences` keeps the order the block was built in. Checked against the source on 2026-12-07, this holds. At ledger `7e72138b`, `EbReferences` wraps a `Data.SimpleOMap.Strict.OMap`, an insertion-ordered map. `decodeOMap` keeps wire order and fails on duplicate keys, and `endorserBlockReferences` reads it via `IsList.toList`, which keeps that order. So `index` is the position on the wire. The Dijkstra decoder also rejects an empty reference map ("Empty EbReferences are not allowed"), so an empty EB is logged as `txReferencesError`.
-- **Not runtime-qualified.** The relay pod in [`deploy/relay.yaml`](../deploy/relay.yaml) runs the patched node on Musashi and captures its traces through `cardano-tracer`. Its images are `.#image-relay-node` and `.#image-relay-tracer`; the node config is the book's Musashi `config.json` merged with [`nix/relay/node-config-overlay.json`](../nix/relay/node-config-overlay.json). After a run, check the captured output, then requalify the parser.
-- **Parser (2026-12-07):** `observations.py` reads schema 3, `txIndices` (checked against an independent decode of `bitmaps`) and `txIdsFull`, as agreed in [docs/discussion/w49-model-changes.md](../docs/discussion/w49-model-changes.md). Over the 2026-12-07 capture it accepts every schema-3 record; RB bodies wait for 0005.
+- **Runtime evidence (2026-12-09).** The relay pod in [`deploy/relay.yaml`](../deploy/relay.yaml) runs the patched node on Musashi and captures its traces through `cardano-tracer`. Its images are `.#image-relay-node` and `.#image-relay-tracer`. The node config is the book's Musashi `config.json` merged with [`nix/relay/node-config-overlay.json`](../nix/relay/node-config-overlay.json).
+  - From 2026-12-08T16 UTC, the parser accepted every mempool line, and every canonical block had a local RB receipt (0005).
+  - Over the ~26 h retained, the mempool events reconciled with every reported occupancy.
+  - The forwarder queue never overflowed.
+  - See [the first live day](../docs/review/2026-12-09-first-live-day.md). This is one relay over about a day, not a load test.
+- **Parser (2026-12-07):** `observations.py` reads schema 3, `txIndices` (checked against an independent decode of `bitmaps`) and `txIdsFull`, as agreed in [docs/discussion/w49-model-changes.md](../docs/discussion/w49-model-changes.md). Over the 2026-12-07 capture it accepts every schema-3 record. Since 0005 (2026-12-08), RB bodies are read too; before it, BlockFetch lines were rejected for missing `txIdsFull`.
 
 ## Node configuration
 

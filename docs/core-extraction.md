@@ -34,7 +34,7 @@
 - **S4:** `unresolved_fetch_references` is still an all-time count.
 - **S5:** an admission exactly *at* the reference time, with no body, is `unknown`.
 - **P1/P2:** the "×" marker and the "Block size [MB]" label are unchanged until the graphics discussion.
-- **w49 protocol rules:** the core still implements the prototype (w42–w47) hash domain, EB encoding and reference charge. See [the w49 note](discussion/w49-model-changes.md).
+- **w49 protocol rules:** done on 2026-12-07 (`a1bf667`). The core follows W1–W8 of [the w49 note](discussion/w49-model-changes.md), and parity with B-0054 is kept only where the rules coincide.
 
 ## Evidence
 
@@ -52,7 +52,7 @@ Run with `python3 -m pytest` (73 tests on 2026-11-25, none skipped while `vendor
 ## Ported since (2026-12-08)
 
 1. **db-sync** (`dbsync`): blocks, parameters, certificates and candidate resources, read in one repeatable-read transaction with the EXPLAIN index guard. Checked against the pod's db-sync with `deploy/check-dbsync.sql`.
-2. **Ingest** (`store`): the `lmh` schema. Offsets are committed with the derived facts; rotation, the tracer's newline-*before*-object framing and a still-growing final object are handled. The stock is a checkpointed `StockState` plus the mutations after it. Tests: `tests/test_store.py`, which needs PostgreSQL and so runs on the host only.
+2. **Ingest** (`store`): the `lmh` schema. Offsets are committed with the derived facts; rotation, the tracer's newline-*before*-object framing and a still-growing final object are handled. The stock is a checkpointed `StockState` plus the mutations after it. Tests: `tests/test_store.py`, which needs PostgreSQL and so runs on the host only. Since 2026-12-08 (schema 2), values too large for a btree key are keyed by a SHA-256 digest computed in PostgreSQL, and a version-1 store is upgraded in place.
 3. **The analyzer** (`service`) and its image and containers in the pod.
 
 Differences from B-0054's service:
@@ -61,3 +61,5 @@ Differences from B-0054's service:
 - A node restart (any `Startup.*` event) breaks stock continuity the same way.
 - Hours are recomputed for late evidence and every 6 hours only while they are newer than the stock checkpoint (about 24 hours); B-0054 kept 28 days but needed archive recovery to recompute old hours. Older hours are frozen.
 - No S3 and no archive recovery: publication is the local `www/` directory.
+- Ingest counts as caught up when a tick did not use up its byte budget; the tracer never stops appending, so a zero backlog is rare (2026-12-08).
+- Every db-sync join is a lateral lookup with a `LIMIT`, and the plan guard allows a whole scan only of `epoch_param` (2026-12-08).

@@ -48,6 +48,9 @@ ABANDON_AFTER = 48 * HOUR
 PAGE_RETENTION = 28 * 24 * HOUR
 MAX_HOUR_BLOCKS = 1024
 TICK_BUDGET = 256 * 2**20
+#: Consecutive failed ticks (about 30 s apart) before the analyzer exits so that Podman
+#: restarts it with fresh connections, e.g. after PostgreSQL restarted.
+MAX_CONSECUTIVE_ERRORS = 20
 
 
 def _flag(value: str) -> bool:
@@ -419,6 +422,7 @@ def run(c: Config) -> None:
     last_verify = time.time_ns()
     last_maintenance = 0
     status: dict[str, Any] = {}
+    errors = 0
     while not stop:
         now = time.time_ns()
         job = None
@@ -454,9 +458,12 @@ def run(c: Config) -> None:
                     status["hour"] = dict(start=utc_hour(start), quality=out and quality(out[1]))
                 write_index(app, c, now)
             status["error"] = None
+            errors = 0
         except Exception as e:  # reported, then retried next tick
             traceback.print_exc()
+            errors += 1
             status["error"] = f"{type(e).__name__}: {e}"[:500]
+            status["consecutive_errors"] = errors
             if job is not None:
                 try:
                     mark(
@@ -470,6 +477,14 @@ def run(c: Config) -> None:
             traceback.print_exc()
         if c.once:
             break
+        if errors >= MAX_CONSECUTIVE_ERRORS:
+            print(f"{errors} consecutive failed ticks: exiting to be restarted", file=sys.stderr)
+            for conn in (app, db):
+                try:
+                    conn.close()
+                except Exception:
+                    traceback.print_exc()
+            sys.exit(1)
         if status.get("capture", {}).get("caught_up", False) or status.get("error"):
             for _ in range(30):
                 if stop:

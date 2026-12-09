@@ -120,9 +120,9 @@
             python
             ruff # Python lint/format
 
-            # Databases: SQLite CLI for the current hourly store; a local PostgreSQL server
-            # (initdb/pg_ctl run unprivileged in the project mount) for db-sync query tests.
-            # Match the major version to the deployed db-sync baseline once it is chosen.
+            # Databases: SQLite CLI to read B-0054's archived stores during review (the
+            # application itself uses PostgreSQL only, decision 6); a local PostgreSQL 17
+            # server (initdb/pg_ctl run unprivileged) for tests/test_store.py on the host.
             sqlite
             postgresql_17
 
