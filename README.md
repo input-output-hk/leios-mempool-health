@@ -4,7 +4,7 @@
 
 **Local mempool relationship to blocks** is an observer-relative diagnostic for Leios. For each canonical ranking block (RB) it shows how far ahead one relay had already seen the block's transactions. It also shows what hypothetical resource-only packing of that relay's local mempool could have added.
 
-Node baseline: `rc-2026w49a` (the w49 chain), with the transaction-logging patches in [node/](node/README.md) (ported, built and unit- and integration-tested on the host; not runtime-qualified). Status: the scientific core is extracted (see [docs/core-extraction.md](docs/core-extraction.md)); ingest, db-sync access, the hourly analyzer and the Podman deployment are written. The analyzer has not yet run against the live pod. Decisions so far are in [docs/decisions.md](docs/decisions.md).
+Node baseline: `rc-2026w49a` (the w49 chain), with the transaction-logging patches in [node/](node/README.md) (ported, built and unit- and integration-tested on the host; not runtime-qualified). Status: the scientific core is extracted (see [docs/core-extraction.md](docs/core-extraction.md)); ingest, db-sync access, the hourly analyzer and the Podman deployment are written and have run live since 2026-12-08 (see [the first live day](docs/review/2026-12-09-first-live-day.md)). Decisions so far are in [docs/decisions.md](docs/decisions.md).
 
 ## Running it (stake pool operators)
 
