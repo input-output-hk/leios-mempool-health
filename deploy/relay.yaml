@@ -12,7 +12,8 @@
 # The pod's names start with lmh-relay, never the repository's name: a
 # development container is often named after the repository, and
 # `kube play --replace` removes whatever holds its names (txgen
-# lessons-learned.md, 2026-11-25). deploy/play.sh checks this first.
+# lessons-learned, 2026-11-25; design/lessons-learned.md). deploy/play.sh
+# checks this first.
 #
 # One-time setup (host, in the repository):
 #   $(nix build --print-out-paths .#image-relay-node -L --accept-flake-config) | podman load

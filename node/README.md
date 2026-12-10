@@ -2,7 +2,7 @@
 
 # Relay node: transaction-logging patches on rc-2026w49a
 
-The diagnostic needs opt-in transaction-logging patches; stock node logging is not enough. The baseline is **`rc-2026w49a`** (ouroboros-leios `4ee73a9d`, 2026-12-05), a no-respin patch release on top of `rc-2026w49`. It pins cardano-node `e0341690` on branch `leios-main`, whose `cabal.project` selects consensus `9a86feeb`, network `7732e7ec`, ledger `7e72138b` and cardano-api `63236d3e`. Relative to w49 (node `2d43d1c5`, consensus `d6856cd1`), only `cabal.project` and one consensus query module changed, and neither is touched by the patches. See [PROVENANCE.md](../PROVENANCE.md).
+The diagnostic needs opt-in transaction-logging patches; stock node logging is not enough. The baseline is **`rc-2026w49a`** (ouroboros-leios `4ee73a9d`, 2026-12-05), a no-respin patch release on top of `rc-2026w49`. It pins cardano-node `e0341690` on branch `leios-main`, whose `cabal.project` selects consensus `9a86feeb`, network `7732e7ec`, ledger `7e72138b` and cardano-api `63236d3e`. Relative to w49 (node `2d43d1c5`, consensus `d6856cd1`), only `cabal.project` and one consensus query module changed, and neither is touched by the patches. See [PROVENANCE.md](../design/PROVENANCE.md).
 
 ## Why stock logging is not enough
 
@@ -17,7 +17,7 @@ The diagnostic needs opt-in transaction-logging patches; stock node logging is n
 
 ## Patches
 
-`patches/` holds four node patches. 0002–0004 were ported to w49 on 2026-12-04 from B-0055's node patches 0002–0004 (arc-leios-ha `f8de6f69`). Those in turn come from Brian's cardano-node fork, `65dd69d1..ccd3ce75`; B-0055's `provenance.json` lists the original commits. 0005 is new in this repository (2026-12-07, W8 of [the w49 discussion](../docs/discussion/w49-model-changes.md)). cardano-node is Apache-2.0, and the patched files carry that license. The MEV front-run patches are not included.
+`patches/` holds four node patches. 0002–0004 were ported to w49 on 2026-12-04 from B-0055's node patches 0002–0004 (arc-leios-ha `f8de6f69`). Those in turn come from Brian's cardano-node fork, `65dd69d1..ccd3ce75`; B-0055's `provenance.json` lists the original commits. 0005 is new in this repository (2026-12-07, W8 of [the w49 discussion](../design/discussion/w49-model-changes.md)). cardano-node is Apache-2.0, and the patched files carry that license. The MEV front-run patches are not included.
 
 | Patch | Content |
 |---|---|
@@ -74,8 +74,8 @@ The script checks the patch checksums and the checkout's commit, and refuses a d
   - From 2026-12-08T16 UTC, the parser accepted every mempool line, and every canonical block had a local RB receipt (0005).
   - Over the ~26 h retained, the mempool events reconciled with every reported occupancy.
   - The forwarder queue never overflowed.
-  - See [the first live day](../docs/review/2026-12-09-first-live-day.md). This is one relay over about a day, not a load test.
-- **Parser (2026-12-07):** `observations.py` reads schema 3, `txIndices` (checked against an independent decode of `bitmaps`) and `txIdsFull`, as agreed in [docs/discussion/w49-model-changes.md](../docs/discussion/w49-model-changes.md). Over the 2026-12-07 capture it accepts every schema-3 record. Since 0005 (2026-12-08), RB bodies are read too; before it, BlockFetch lines were rejected for missing `txIdsFull`.
+  - See [the first live day](../design/review/2026-12-09-first-live-day.md). This is one relay over about a day, not a load test.
+- **Parser (2026-12-07):** `observations.py` reads schema 3, `txIndices` (checked against an independent decode of `bitmaps`) and `txIdsFull`, as agreed in [design/discussion/w49-model-changes.md](../design/discussion/w49-model-changes.md). Over the 2026-12-07 capture it accepts every schema-3 record. Since 0005 (2026-12-08), RB bodies are read too; before it, BlockFetch lines were rejected for missing `txIdsFull`.
 
 ## Node configuration
 

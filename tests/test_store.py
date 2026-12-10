@@ -2,7 +2,7 @@
 
 The fixture starts a throwaway cluster with ``initdb``/``pg_ctl`` (on ``PATH`` in the
 dev shell), or uses ``LMH_TEST_DSN``. It cannot run as root, so in the development
-container these tests are *skipped*, which counts as unexecuted (AGENTS.md section 6):
+container these tests are *skipped*, which counts as unexecuted (design/AGENTS.md section 6):
 run them on the host with ``nix develop -c python3 -m pytest tests/test_store.py``.
 """
 

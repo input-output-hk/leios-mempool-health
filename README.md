@@ -21,7 +21,7 @@ Node baseline: `rc-2026w49a` (the w49 chain, Musashi testnet), with the transact
 - the mempool reconstruction matches every occupancy the node reports;
 - in steady running, about 2 blocks in 1,000 are unknown.
 
-See [the first live day](docs/review/2026-12-09-first-live-day.md). Still open: review issue S1 and nested transactions (see [design history](docs/design-history.md#open)).
+See [the first live day](design/review/2026-12-09-first-live-day.md). Still open: review issue S1 and nested transactions (see [design history](design/design-history.md#open)).
 
 ## Running it (stake pool operators)
 
@@ -51,17 +51,21 @@ Then open <http://127.0.0.1:18731/> (or `DATA/www/index.html`). Each UTC hour ap
 
 ## Documents
 
+To deploy and run the pod, you need only [docs/operating.md](docs/operating.md). [node/README.md](node/README.md) describes the node patches, and [AGENTS.md](AGENTS.md) is for anyone changing the code.
+
+How the project got here is in [design/](design). You don't need it to use or change the code:
+
 | Document | Contents |
 |---|---|
-| [docs/operating.md](docs/operating.md) | Operator guide |
-| [docs/decisions.md](docs/decisions.md) | Brian's decisions |
-| [docs/design-history.md](docs/design-history.md) | How the design got here, and what is open |
-| [docs/lessons-learned.md](docs/lessons-learned.md) | What went wrong or surprised us, and what to do about it |
-| [docs/core-extraction.md](docs/core-extraction.md) | The scientific core and how it maps to B-0054 |
-| [docs/review/](docs/review) | The initial review (2026-11-25) and the first live day (2026-12-09) |
-| [docs/discussion/](docs/discussion) | S1 and the w49 model changes |
-| [node/README.md](node/README.md) | The node patches |
-| [PROVENANCE.md](PROVENANCE.md) | Pinned sources |
+| [design/decisions.md](design/decisions.md) | Brian's decisions |
+| [design/design-history.md](design/design-history.md) | How the design got here, and what is open |
+| [design/lessons-learned.md](design/lessons-learned.md) | What went wrong or surprised us, and what to do about it |
+| [design/core-extraction.md](design/core-extraction.md) | The scientific core and how it maps to B-0054 |
+| [design/review/](design/review) | The initial review (2026-11-25) and the first live day (2026-12-09) |
+| [design/discussion/](design/discussion) | S1 and the w49 model changes |
+| [design/PROVENANCE.md](design/PROVENANCE.md) | Pinned and reviewed sources |
+| [design/local-mempool-workflow-refactor-prompt.md](design/local-mempool-workflow-refactor-prompt.md) | The original handoff, with the scientific definitions |
+| [design/AGENTS.md](design/AGENTS.md) | The design-phase agent instructions (archived) |
 
 ## Development
 
@@ -73,4 +77,4 @@ ruff check && ruff format --check
 mypy
 ```
 
-The parity tests compare this package against the B-0054 implementation. They need the read-only review checkout described in [AGENTS.md](AGENTS.md) §4 and are skipped (that is, not executed) without it. `tests/test_store.py` starts a throwaway PostgreSQL cluster, so it needs `initdb` and a non-root user. Run it on the host with `nix develop -c python3 -m pytest tests/test_store.py`.
+The parity tests compare this package against the B-0054 implementation. They need the read-only review checkout described in [design/AGENTS.md](design/AGENTS.md) §4 and are skipped (that is, not executed) without it. `tests/test_store.py` starts a throwaway PostgreSQL cluster, so it needs `initdb` and a non-root user. Run it on the host with `nix develop -c python3 -m pytest tests/test_store.py`.

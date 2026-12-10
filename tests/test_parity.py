@@ -7,7 +7,7 @@ and records body channels; for comparison these are folded back into B-0054's sh
 Agreement here is *regression* evidence only: both sides share a design. The
 independent evidence is in ``test_hand_checked.py``.
 
-W1-W3 (docs/discussion/w49-model-changes.md, agreed 2026-12-07) moved the core to the w49
+W1-W3 (design/discussion/w49-model-changes.md, agreed 2026-12-07) moved the core to the w49
 rules, where B-0054 no longer applies (W7):
 
 * EB byte accounting (no +3 per transaction, references ``34 + uint_size(S)``), so in
@@ -20,7 +20,7 @@ rules, where B-0054 no longer applies (W7):
 * db-sync's CBOR, now the block format. Resource parity still holds exactly: B-0054's
   synthetic ``0x84 || raw[1:] || flag`` is byte for byte the Dijkstra block format.
 
-Skipped (and so unexecuted) when ``vendor-review/`` is absent; see AGENTS.md section 4.
+Skipped (and so unexecuted) when ``vendor-review/`` is absent; see design/AGENTS.md section 4.
 """
 
 import hashlib

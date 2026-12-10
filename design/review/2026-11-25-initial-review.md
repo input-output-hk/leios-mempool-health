@@ -2,7 +2,7 @@
 
 # Initial review and extraction plan: "Local mempool relationship to blocks"
 
-Reviewed 2026-11-25. The baseline is B-0054 `codex/hourly-utilization-s3` @ `3e9e7742`. See [PROVENANCE.md](../../PROVENANCE.md).
+Reviewed 2026-11-25. The baseline is B-0054 `codex/hourly-utilization-s3` @ `3e9e7742`. See [PROVENANCE.md](../PROVENANCE.md).
 Paths below are relative to `baselining/analytics/` in that worktree unless stated otherwise.
 This is a read-only review: no live system was touched, and no code has been extracted yet.
 

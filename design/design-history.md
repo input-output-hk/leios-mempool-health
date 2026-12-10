@@ -11,7 +11,7 @@ The diagnostic existed in arc-leios-ha:
 - **B-0054** (`codex/hourly-utilization-s3`, `3e9e7742`): an hourly service on an EC2 host, with a reducer and a job queue in SQLite, publishing to S3.
 - **B-0055** (`codex/mev-node-transaction-logging`, `f8de6f69`): the node's transaction-logging patches, for the w46 node.
 
-The [handoff](../local-mempool-workflow-refactor-prompt.md) asked for a self-contained repository that an SPO could deploy with `podman kube play`. It fixed the scientific distinctions, and those were not to change.
+The [handoff](local-mempool-workflow-refactor-prompt.md) asked for a self-contained repository that an SPO could deploy with `podman kube play`. It fixed the scientific distinctions, and those were not to change.
 
 ## Review and decisions (2026-11-24 to 2026-11-25)
 
@@ -78,11 +78,22 @@ The web port also moved from 8080 to 18731. See [lessons-learned.md](lessons-lea
 - **The patches work in practice:** from 16:00 UTC on 12-08, every block had a local receipt. Over about 26 hours of retained events, the mempool reconstruction agreed with every occupancy the node reported, and the trace queue never overflowed.
 - **The `x` marks:** in steady running, only 5 of about 2,450 blocks were unknown, from nested transactions or S1. The others came from restarts.
 - **Details:** [review/2026-12-09-first-live-day.md](review/2026-12-09-first-live-day.md).
-- **Deployment aids:** the operator guide ([operating.md](operating.md)) and the diagnostic [tools](../tools) were added for SPOs.
+- **Deployment aids:** the operator guide ([operating.md](../docs/operating.md)) and the diagnostic [tools](../tools) were added for SPOs.
 
 ## Published (2026-12-09)
 
 Brian published the repository as [`input-output-hk/leios-mempool-health`](https://github.com/input-output-hk/leios-mempool-health), branch `main`.
+
+## Design records moved to `design/` (2026-12-10)
+
+- **Why:** people who only want to deploy the pod should not have to read past the design record. This follows the layout of `input-output-hk/tx-mimic`.
+- **What moved into `design/`:**
+  - the decisions, this history, the lessons learned, the core-extraction map;
+  - the reviews and discussion notes;
+  - `PROVENANCE.md`, the original handoff, and the design-phase `AGENTS.md`, which is archived there.
+- **What stayed:** `docs/` keeps the operator guide and the README's example image.
+- **The new root `AGENTS.md`** keeps only what someone changing the code needs.
+- **Unchanged:** links were updated, but no code behaviour or output changed.
 
 ## Open
 

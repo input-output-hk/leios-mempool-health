@@ -100,7 +100,7 @@ The index page lists every hour as `<quality> <state>`:
 - **Rarely, in steady running:** blocks with nested transactions (not modelled), or a block where one mempool transaction never reached the chain (review issue S1).
 - **In the Transactions row only, in any hour:** blocks where neither the block nor the local mempool had any transaction to add: with nothing to average, the number of transactions that would fit is undefined (`count_ceiling_undefined` in the hour's JSON). This does not affect the quality label.
 
-See [the first live day](review/2026-12-09-first-live-day.md) for measured rates.
+See [the first live day](../design/review/2026-12-09-first-live-day.md) for measured rates.
 
 ## Routine operation
 
