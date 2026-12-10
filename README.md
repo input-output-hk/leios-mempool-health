@@ -51,7 +51,7 @@ Then open <http://127.0.0.1:18731/> (or `DATA/www/index.html`). Each UTC hour ap
 
 ## Documents
 
-To deploy and run the pod, you need only [docs/operating.md](docs/operating.md). [node/README.md](node/README.md) describes the node patches, and [AGENTS.md](AGENTS.md) is for anyone changing the code.
+The state at handover, known limitations and what to do after a network respin are in [HANDOVER.md](HANDOVER.md). To deploy and run the pod, you need only [docs/operating.md](docs/operating.md). [node/README.md](node/README.md) describes the node patches, and [AGENTS.md](AGENTS.md) is for anyone changing the code.
 
 How the project got here is in [design/](design). You don't need it to use or change the code:
 
