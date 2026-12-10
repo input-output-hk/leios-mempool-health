@@ -87,8 +87,8 @@ The index page lists every hour as `<quality> <state>`:
 | Label | Meaning |
 |---|---|
 | `published` | The figure (`hours/<hour>.png`) and its data (`hours/<hour>.json`) are written. `latest.png` is the newest. |
-| `conditional` | Every block is fully known. It is "conditional" on the node's mempool events being complete. That is checked against every occupancy the node reports, but cannot be proven. |
-| `partial` | Some blocks are drawn with `x`, meaning unavailable (never zero). The hour's JSON says why, in `coverage.additions_unknown_reason`. |
+| `conditional` | Every block has known additions and resources. It is "conditional" on the node's mempool events being complete. That is checked against every occupancy the node reports, but cannot be proven. |
+| `partial` | Some blocks are drawn with `x`, meaning unavailable (never zero), in every row. The hour's JSON says why, in `coverage.additions_unknown_reason`. |
 | `pending` | Waiting to be computed. The reason is shown: `awaiting_chain` means db-sync is behind; `correction` means late evidence arrived for a published hour; `verification` means the periodic six-hourly recompute of recent hours. |
 | `failed` | The computation raised an error, shown next to the hour. Failed hours are retried with backoff, and at once when the analyzer restarts. |
 | `abandoned` | Still pending or failed 48 hours after it started (`outside_recompute_window`). It is no longer retried. |
@@ -98,6 +98,7 @@ The index page lists every hour as `<quality> <state>`:
 
 - **After any node restart:** the mempool reconstruction stays unknown until the mempool next empties. On Musashi that is typically within an hour. Avoid needless restarts: each one also restarts the 12-hour warm-up.
 - **Rarely, in steady running:** blocks with nested transactions (not modelled), or a block where one mempool transaction never reached the chain (review issue S1).
+- **In the Transactions row only, in any hour:** blocks where neither the block nor the local mempool had any transaction to add: with nothing to average, the number of transactions that would fit is undefined (`count_ceiling_undefined` in the hour's JSON). This does not affect the quality label.
 
 See [the first live day](review/2026-12-09-first-live-day.md) for measured rates.
 

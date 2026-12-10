@@ -11,6 +11,8 @@ The index lists each hour as `<quality> <state>`. `published` is the state: the 
 - **`conditional`:** every canonical block has a local RB receipt, a qualified mempool reconstruction, and known resources. It is "conditional" because the reconstruction assumes the node's mempool events were neither sampled nor lost. That is checked against every occupancy the node reports, but cannot be proven ([stock.py](../../src/local_mempool_health/stock.py)).
 - **`partial`:** at least one block has a missing receipt, an unqualified reconstruction, or unknown resources. Each such block is drawn with an `x`, never as zero.
 
+Separately, the Transactions row shows `x` at blocks where neither the block nor the local mempool had any transaction to add: with nothing to average, the number of transactions that would fit is undefined (`count_ceiling_undefined` in the hour's JSON). This does not affect the quality label. (Corrected 2026-12-10: an earlier version of this note said a `conditional` hour has no `x` at all.)
+
 The 12-hour warm-up governs whether peers send the relay transactions. It does not govern the `x` marks.
 
 ## Evidence
@@ -42,7 +44,7 @@ A larger queue would therefore change nothing.
 
 These counts come from `lmh.hour.counts` for the hours from 2026-12-08T16 to 2026-12-09T13. All hours were published.
 
-| Hours (UTC) | Quality | Blocks with `x` | Cause |
+| Hours (UTC) | Quality | Blocks with unknown additions | Cause |
 |---|---|---|---|
 | 12-08 T16 | partial | 173 / 183 | restarts (stock unqualified) |
 | 12-08 T17 | partial | 58 / 176 | restart at 16:13 (until 17:20 anchor) |

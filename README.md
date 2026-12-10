@@ -4,6 +4,15 @@
 
 **Local mempool relationship to blocks** is an observer-relative diagnostic for Leios. For each canonical ranking block (RB) it shows how far ahead one relay had already seen the block's transactions. It also shows what hypothetical resource-only packing of that relay's local mempool could have added.
 
+![One hour of the diagnostic on a Musashi relay, 2026-12-10 10:00–11:00 UTC](docs/images/example-hour-2026-12-10T10.png)
+
+*One published hour (2026-12-10 10:00–11:00 UTC, `conditional`) from the relay pod.*
+
+- **Top strip:** each block's EB outcome.
+- **Rows below:** the block's transactions, size and Plutus budgets, coloured by when this relay had each transaction's body relative to the block.
+- **Light grey:** capacity that resource-only packing of the relay's mempool could still have used.
+- **`x` in the Transactions row:** blocks where neither the block nor the mempool had a transaction, so the transaction-count headroom is undefined. This is drawn as unavailable rather than zero.
+
 Node baseline: `rc-2026w49a` (the w49 chain, Musashi testnet), with the transaction-logging patches in [node/](node/README.md).
 
 **Status (2026-12-09):** the pod has run on one host since 2026-12-08, with these results:
